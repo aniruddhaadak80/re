@@ -77,6 +77,8 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
       const last = b.insns[b.insns.length - 1]!;
       const taken = tgt('true') ?? last.target;
       const not = tgt('false') ?? b.succ.find((e) => e.to !== taken)?.to;
+      // a condition that folded to a constant is a plain jump (the other edge is dead)
+      if (t.c.k === 'const' && taken !== undefined && not !== undefined) { b.stmts = b.stmts.slice(0, -1); nodes.push({ id: b.id, kind: 'jump', succ: [t.c.v !== 0 ? taken : not] }); continue; }
       if (taken !== undefined && not !== undefined) { nodes.push({ id: b.id, kind: 'cond', succ: [taken, not] }); continue; }
     }
     if (t?.k === 'switch') {

@@ -37,7 +37,13 @@ export type Expr =
   | { k: 'tern'; c: Expr; a: Expr; b: Expr; w: number }
   | { k: 'call'; fn: Expr; name?: string; args: Expr[]; at: number; w: number; note?: string }
   /** processor flags as set by a compare (cmp), a bit test (test) or an arithmetic result (res) */
-  | { k: 'flags'; kind: 'cmp' | 'test' | 'res' | 'cmn'; a: Expr; b: Expr; w: number }
+  | {
+    k: 'flags'; kind: 'cmp' | 'test' | 'res' | 'cmn' | 'opaque'; a: Expr; b: Expr; w: number;
+    /** floating point compare (ucomisd, fcmp): carry style conditions mean less than */
+    fp?: boolean;
+    /** AArch64 ccmp/ccmn: when `pre` is false the flags are the constant `nzcv` instead */
+    pre?: Expr; nzcv?: number;
+  }
   /** a condition code applied to flags: eq ne lt le gt ge b be a ae s ns (and anything else raw) */
   | { k: 'cc'; cc: string; f: Expr }
   | { k: 'raw'; text: string; w: number };
@@ -88,7 +94,7 @@ const SWAP_CMP: Record<CmpOp, CmpOp> = { '==': '==', '!=': '!=', '<': '>', '>': 
 
 export function negate(e: Expr): Expr {
   if (e.k === 'cmp') return { k: 'cmp', op: NEG_CMP[e.op], a: e.a, b: e.b };
-  if (e.k === 'lnot') return e.a;
+  if (e.k === 'lnot') return isBool(e.a) ? e.a : { k: 'cmp', op: '!=', a: e.a, b: C(0, widthOf(e.a)) };
   if (e.k === 'land') return { k: 'lor', a: negate(e.a), b: negate(e.b) };
   if (e.k === 'lor') return { k: 'land', a: negate(e.a), b: negate(e.b) };
   if (e.k === 'const') return C(e.v === 0 ? 1 : 0, 1);
@@ -132,7 +138,7 @@ export function visit(e: Expr, f: (x: Expr) => void): void {
     case 'un': case 'cast': case 'lnot': visit(e.a, f); break;
     case 'tern': visit(e.c, f); visit(e.a, f); visit(e.b, f); break;
     case 'call': visit(e.fn, f); for (const a of e.args) visit(a, f); break;
-    case 'flags': visit(e.a, f); visit(e.b, f); break;
+    case 'flags': visit(e.a, f); visit(e.b, f); if (e.pre) visit(e.pre, f); break;
     case 'cc': visit(e.f, f); break;
     default: break;
   }
@@ -151,7 +157,7 @@ export function mapExpr(e: Expr, f: (x: Expr) => Expr): Expr {
     case 'lnot': n = { ...e, a: mapExpr(e.a, f) }; break;
     case 'tern': n = { ...e, c: mapExpr(e.c, f), a: mapExpr(e.a, f), b: mapExpr(e.b, f) }; break;
     case 'call': n = { ...e, fn: mapExpr(e.fn, f), args: e.args.map((a) => mapExpr(a, f)) }; break;
-    case 'flags': n = { ...e, a: mapExpr(e.a, f), b: mapExpr(e.b, f) }; break;
+    case 'flags': n = { ...e, a: mapExpr(e.a, f), b: mapExpr(e.b, f), ...(e.pre ? { pre: mapExpr(e.pre, f) } : {}) }; break;
     case 'cc': n = { ...e, f: mapExpr(e.f, f) }; break;
     default: n = { ...e } as Expr;
   }
@@ -190,9 +196,30 @@ export function mapStmt(s: Stmt, f: (e: Expr) => Expr): Stmt {
 // ----- condition codes -----
 
 /** turn a condition code over flags into a comparison */
+/** a condition code over constant NZCV flags (AArch64 ccmp fallback value) */
+function ccConst(cc: string, nzcv: number): boolean | undefined {
+  const N = !!(nzcv & 8), Z = !!(nzcv & 4), Cf = !!(nzcv & 2), V = !!(nzcv & 1);
+  switch (cc) {
+    case 'eq': return Z; case 'ne': return !Z; case 'b': return !Cf; case 'ae': return Cf; case 's': return N; case 'ns': return !N;
+    case 'a': return Cf && !Z; case 'be': return !Cf || Z; case 'ge': return N === V; case 'lt': return N !== V; case 'gt': return !Z && N === V; case 'le': return Z || N !== V;
+    case 'o': return V; case 'no': return !V;
+    default: return undefined;
+  }
+}
+
 export function ccToCond(cc: string, f: Expr): Expr {
-  if (f.k !== 'flags') return { k: 'cc', cc, f };
+  if (f.k !== 'flags' || f.kind === 'opaque') return { k: 'cc', cc, f };
+  if (f.pre) {
+    const inner = ccToCond(cc, { ...f, pre: undefined, nzcv: undefined });
+    const k = ccConst(cc, f.nzcv ?? 0);
+    if (k === undefined) return { k: 'cc', cc, f };
+    return simplify(k ? { k: 'lor', a: negate(f.pre), b: inner } : { k: 'land', a: f.pre, b: inner });
+  }
   const w = f.w;
+  if (f.fp) {
+    const op = ({ eq: '==', ne: '!=', lt: '<', le: '<=', gt: '>', ge: '>=', b: '<', be: '<=', a: '>', ae: '>=', s: '<', ns: '>=' } as Record<string, CmpOp>)[cc];
+    return op ? { k: 'cmp', op, a: f.a, b: f.b } : { k: 'cc', cc, f };
+  }
   if (f.kind === 'cmp' || f.kind === 'cmn') {
     const a = f.a;
     const b = f.kind === 'cmn' ? simplify({ k: 'un', op: '-', a: f.b, w }) : f.b;
@@ -316,6 +343,7 @@ function simplifyNode(e: Expr): Expr {
     case 'cmp': {
       const { a, b } = e;
       if (isC(a) && isC(b)) return C(evalCmp(e.op, a.v, b.v, Math.max(a.w, b.w)) ? 1 : 0, 1);
+      if (a.k === 'addr' && b.k === 'addr' && Number.isSafeInteger(a.a) && Number.isSafeInteger(b.a)) return C(evalCmp(e.op, a.a, b.a, 8) ? 1 : 0, 1);
       if (isC(a) && !isC(b)) return simplifyNode({ k: 'cmp', op: SWAP_CMP[e.op], a: b, b: a });
       // (x - y) == 0 -> x == y
       if (isC(b, 0) && (e.op === '==' || e.op === '!=') && a.k === 'bin' && a.op === '-' && widthOf(a.a) === a.w && widthOf(a.b) === a.w) return { k: 'cmp', op: e.op, a: a.a, b: a.b };
@@ -337,7 +365,7 @@ function simplifyNode(e: Expr): Expr {
     case 'land': case 'lor': return e;
     case 'cc': return ccToCond(e.cc, e.f);
     case 'tern': {
-      if (isC(e.c)) return e.c.v !== 0 ? e.a : e.b;
+      if (isC(e.c)) { const x = e.c.v !== 0 ? e.a : e.b; return widthOf(x) <= e.w ? x : { k: 'cast', a: x, w: e.w, signed: true }; }
       if (isC(e.a, 1) && isC(e.b, 0) && isBool(e.c)) return e.c;
       if (isC(e.a, 0) && isC(e.b, 1) && isBool(e.c)) return negate(e.c);
       return e;
@@ -367,7 +395,7 @@ export function evalExpr(e: Expr, env: (name: string) => number | undefined = ()
     case 'lnot': { const a = evalExpr(e.a, env); return a === undefined ? undefined : a === 0 ? 1 : 0; }
     case 'land': { const a = evalExpr(e.a, env); if (a === undefined) return undefined; if (!a) return 0; const b = evalExpr(e.b, env); return b === undefined ? undefined : b ? 1 : 0; }
     case 'lor': { const a = evalExpr(e.a, env); if (a === undefined) return undefined; if (a) return 1; const b = evalExpr(e.b, env); return b === undefined ? undefined : b ? 1 : 0; }
-    case 'tern': { const c = evalExpr(e.c, env); if (c === undefined) return undefined; return evalExpr(c ? e.a : e.b, env); }
+    case 'tern': { const c = evalExpr(e.c, env); if (c === undefined) return undefined; const v = evalExpr(c ? e.a : e.b, env); return v === undefined ? undefined : norm(BigInt(v), e.w); }
     default: return undefined;
   }
 }

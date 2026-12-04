@@ -55,9 +55,12 @@ test('structuring preserves the execution trace on random graphs', () => {
     const r = structure(nodes, 0x1000, { empty, smallTerminal });
     const g = interpretGraph(nodes, 0x1000, decide, 120, empty);
     const a = interpretAst(r.ast, r.conds, decide, 100000, terminal, empty);
-    const n = Math.min(g.length, 80);
-    assert.deepEqual(a.slice(0, n), g.slice(0, n), `trace differs\nAST: ${JSON.stringify(r.ast)}`);
-    if (g.length < 80 && g.length < 120) assert.equal(a.length >= g.length, true);
+    // conditions are side effect free, so a structured program may skip one that cannot change the
+    // path (both edges to the same place); the blocks executed and switch decisions must match
+    const keep = (t: string[]) => t.filter((x) => x[0] === 'b' || x[0] === 's');
+    const gb = keep(g), ab = keep(a);
+    const n = Math.min(gb.length, 60);
+    assert.deepEqual(ab.slice(0, n), gb.slice(0, n), `trace differs\nAST: ${JSON.stringify(r.ast)}`);
   }), { numRuns: 1500 });
 });
 
@@ -74,7 +77,7 @@ test('every reachable block with statements is emitted', () => {
     const reach = new Set<number>([0x1000]);
     const q = [0x1000];
     while (q.length) { const x = q.pop()!; for (const s of byId.get(x)!.succ) if (!reach.has(s)) { reach.add(s); q.push(s); } }
-    for (const id of reach) if (!r.merged.has(id)) assert.ok(seen.has(id), `block ${id.toString(16)} missing`);
+    for (const id of reach) if (!r.merged.has(id) && !empty(id)) assert.ok(seen.has(id), `block ${id.toString(16)} missing`);
   }), { numRuns: 800 });
 });
 

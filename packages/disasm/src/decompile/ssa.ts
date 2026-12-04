@@ -230,7 +230,7 @@ export class Ssa {
 
   private substitute(bi: number, si: number, id: number, loc: string, E: Expr): void {
     const st = this.blocks[bi]!.stmts;
-    st[si] = mapStmt(st[si]!, (e) => mapExpr(e, (x) => (x.k === 'loc' && x.loc === loc && x.defs?.length === 1 && x.defs[0] === id ? cloneExpr(E) : x)));
+    st[si] = mapStmt(st[si]!, (e) => simplify(mapExpr(e, (x) => (x.k === 'loc' && x.loc === loc && x.defs?.length === 1 && x.defs[0] === id ? cloneExpr(E) : x))));
   }
 
   run(): SsaResult {
@@ -268,6 +268,12 @@ export class Ssa {
         const E = s.e;
         const cheap = E.k === 'const' || E.k === 'addr' || E.k === 'saddr';
         const copy = E.k === 'loc' && E.loc !== 'flags';
+        if (cheap && us.length >= 1 && !us.every((u) => u.r.defs?.length === 1)) {
+          // constants reach some uses alone (before a loop redefines the variable): put them there
+          const only = us.filter((u) => u.r.defs?.length === 1);
+          if (only.length) { for (const u of new Map(only.map((x) => [x.bi * 1e6 + x.si, x])).values()) this.substitute(u.bi, u.si, id, s.loc, E); folded++; changed = true; }
+          continue;
+        }
         if ((!cheap && !copy) || us.length < 2 || !us.every((u) => u.r.defs?.length === 1)) continue;
         if (copy && !us.every((u) => this.canMove(id, u.bi, u.si, true)) && !this.stableParam(E as Read)) continue;
         for (const u of new Map(us.map((x) => [x.bi * 1e6 + x.si, x])).values()) this.substitute(u.bi, u.si, id, s.loc, E);
@@ -315,7 +321,13 @@ export class Ssa {
           if (s.k !== 'set' || s.dead) return;
           const id = this.defAt[bi]![si]!.find((x) => this.defs[x]!.kind === 'set');
           if (id === undefined || (u2.get(id)?.length ?? 0) > 0) return;
-          if (hasCall(s.e)) { b.stmts[si] = { k: 'expr', e: s.e, at: s.at, ...(s.clob ? { clob: [...s.clob, s.loc] } : {}) }; this.defAt[bi]![si] = this.defAt[bi]![si]!.filter((x) => x !== id); again = true; removed++; return; }
+          if (hasCall(s.e)) {
+            // keep the call for its side effects, without the dead computation around it
+            let e: Expr = s.e;
+            if (e.k !== 'call') { const calls: Expr[] = []; outerCalls(e, calls); if (calls.length === 1) e = calls[0]!; }
+            b.stmts[si] = { k: 'expr', e, at: s.at, ...(s.clob ? { clob: [...s.clob, s.loc] } : {}) };
+            this.defAt[bi]![si] = this.defAt[bi]![si]!.filter((x) => x !== id); again = true; removed++; return;
+          }
           if (s.e.k === 'raw' && s.e.text.startsWith('__asm(')) { b.stmts[si] = { k: 'asm', text: s.e.text.slice(7, -2), at: s.at }; again = true; removed++; return; }
           s.dead = true; again = true; removed++; changed = true;
         }));
@@ -497,3 +509,15 @@ function sameMap(a: Map<string, number[]>, b: Map<string, number[]>): boolean {
 }
 
 function cloneExpr(e: Expr): Expr { return mapExpr(e, (x) => x); }
+
+function outerCalls(e: Expr, out: Expr[]): void {
+  if (e.k === 'call') { out.push(e); return; }
+  switch (e.k) {
+    case 'load': outerCalls(e.addr, out); break;
+    case 'bin': case 'cmp': case 'land': case 'lor': case 'flags': outerCalls(e.a, out); outerCalls(e.b, out); break;
+    case 'un': case 'cast': case 'lnot': outerCalls(e.a, out); break;
+    case 'tern': outerCalls(e.c, out); outerCalls(e.a, out); outerCalls(e.b, out); break;
+    case 'cc': outerCalls(e.f, out); break;
+    default: break;
+  }
+}
