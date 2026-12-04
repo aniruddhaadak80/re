@@ -180,7 +180,7 @@ function baseName(n: string): string {
   return c.replace(/^_+/, '');
 }
 
-const isFortified = (n: string) => { const c = canonCallee(n).replace(/^_+(?=_)/, ''); return c.startsWith('__') && c.endsWith('_chk') && c !== '__stack_chk' && !c.includes('stack_chk'); };
+const isFortified = (n: string) => { const c0 = canonCallee(n); const c = c0.startsWith('__') ? '__' + c0.replace(/^_+/, '') : c0; return c.startsWith('__') && c.endsWith('_chk') && c !== '__stack_chk' && !c.includes('stack_chk'); };
 
 const COPY_SINKS = new Set(['memcpy', 'memmove', 'wmemcpy', 'wmemmove', 'bcopy', 'strcpy', 'strncpy', 'strcat', 'strncat', 'stpcpy', 'stpncpy', 'strlcpy', 'strlcat',
   'wcscpy', 'wcsncpy', 'wcscat', 'sprintf', 'vsprintf', 'snprintf', 'vsnprintf', 'swprintf', 'gets', 'fgets', 'read', 'pread', 'recv', 'recvfrom', 'recvmsg', 'fread',
