@@ -12,7 +12,7 @@ import {
   uefiTree, parseImg4, parseMbn, parseUbi, parseUbifs, parseUbifsSuperblock, efiDecompress, efiDecompressAny, lzmaDecompress, bcjX86Decode, sha384, sha512, lzssDecode,
   TOOLS, CLI_COMMANDS, ANALYZERS, renderFwTree, scanFirmware, type FwNode,
 } from '../src/node.js';
-import { fx, cached } from './helpers.js';
+import { fx, cached, S } from './helpers.js';
 
 const F = (n: string): Uint8Array => fx(join('firmware', n));
 const tool = (n: string) => TOOLS.find((t) => t.name === n)!;
@@ -389,4 +389,4 @@ test('tools, CLI and analyzer expose the firmware pack', async () => {
   assert.ok(report.findings.some((f) => f.analyzer === 'extras' && /AOSP test key/.test(f.title) && f.severity === 'medium'));
 });
 
-function fxPath(n: string): string { return join(new URL('.', import.meta.url).pathname, '..', '..', '..', 'samples', 'extras', 'firmware', n); }
+function fxPath(n: string): string { return join(S, 'firmware', n); }
