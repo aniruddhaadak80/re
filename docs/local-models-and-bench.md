@@ -83,8 +83,10 @@ Measured on this repository with `revlens eval routing --json` (RevLens 1.0.0, b
 
 | Profile | Tools at start | Characters of `tools/list` at start | Most tools advertised | Answering tool routed | Answerable within budget | Reference score |
 | --- | --- | --- | --- | --- | --- | --- |
-| local (budget 10) | LOCAL_TOOLS | LOCAL_CHARS | LOCAL_MAX | LOCAL_HIT | LOCAL_ANS | LOCAL_REF |
-| full | FULL_TOOLS | FULL_CHARS | FULL_MAX | FULL_HIT | FULL_ANS | FULL_REF |
+| local (budget 10) | 5 | 4,576 | 10 | 18 of 18 | 18 of 18 | 1.0 (18 correct, 18 byte-grounded) |
+| full | 204 | 178,432 | 204 | 18 of 18 | 18 of 18 | 1.0 (18 correct, 18 byte-grounded) |
+
+So the local profile starts an agent with about 2.6% of the tool text of the full profile and never shows it more than ten tools, and every bench question can still be answered and grounded inside that budget. Characters are not tokens; divide by roughly four for a token estimate, which depends on the tokenizer.
 
 We have **not** published model scores yet, for RevLens or for anyone else, because we have not run them on hardware we can describe. We also have not run the bench against REA or other servers. The method is open: attach any MCP server to any client, answer the 18 questions, and grade them with `revlens eval score`. If you run it, open a pull request with the model, quantisation, server, profile and the JSON report, and we will add a results table here.
 

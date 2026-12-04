@@ -191,7 +191,9 @@ export function routeTools(input: { bytes?: Uint8Array; name?: string; goal?: st
   const ranked = [...score.entries()].map(([n, v]) => {
     const t = known.get(n) as RouteCandidate;
     const risky = !t.readOnly || !!t.openWorld;
-    return { name: n, score: risky ? v.s - 15 : v.s, why: v.why.join(', ') };
+    // bridges and live system tools need something installed or running; zero-install tools go first
+    const external = (t.group === 'bridges' || t.group === 'desktop') && !v.why.some((w) => w.startsWith('fits'));
+    return { name: n, score: v.s - (risky ? 15 : 0) - (external ? 8 : 0), why: v.why.join(', ') };
   }).filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
   return { format, kind, routed: ranked.slice(0, Math.max(0, input.slots)) };
