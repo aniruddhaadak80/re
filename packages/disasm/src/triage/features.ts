@@ -88,12 +88,14 @@ export interface FileContext {
   p: Program;
   /** import name (normalized) to library (lowercase, without extension) */
   libOf: Map<string, string>;
+  /** PLT style stubs the loader left unnamed, by address, with the import they jump to */
+  stubAlias: Map<number, string>;
 }
 
 export function makeContext(p: Program): FileContext {
   const libOf = new Map<string, string>();
   for (const imp of p.img.imports) if (imp.library) libOf.set(normApi(imp.name), imp.library.toLowerCase().replace(/\.(dll|so(\.\d+)*|dylib)$/, '').replace(/^.*\//, ''));
-  return { p, libOf };
+  return { p, libOf, stubAlias: new Map() };
 }
 
 function addApi(fs: FeatureSet, ctx: FileContext, name: string, loc: number): void {
@@ -116,7 +118,7 @@ export function insnFeatures(ctx: FileContext, af: AnalyzedFunction, ins: Insn, 
   // API calls: through import stubs or slots, and direct calls to named functions (static builds)
   const call = callAt.get(a);
   if (call) {
-    const name = call.name ?? (call.target !== undefined ? p.nameOf(call.target) : undefined);
+    const name = (call.target !== undefined ? ctx.stubAlias.get(call.target) : undefined) ?? call.name ?? (call.target !== undefined ? p.nameOf(call.target) : undefined);
     if (name && !/^sub_[0-9a-f]+$/.test(name)) addApi(fs, ctx, name, a);
     if (call.target === af.addr && !call.tail) fs.add('characteristic:recursive call', a);
     if (call.indirect && !call.name && !call.candidates?.length) fs.add('characteristic:indirect call', a);

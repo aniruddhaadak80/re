@@ -123,7 +123,7 @@ rule:
   meta:
     name: delay execution
     namespace: anti-analysis/anti-sandbox/delay
-    description: Sleeps, which sandboxes with short run times can miss what comes after.
+    description: Sleeps. Sandboxes with short run times can miss what comes after, but most programs that sleep simply wait, so this alone is a weak signal.
     scopes: {static: function}
     att&ck: ['Defense Evasion::Virtualization/Sandbox Evasion::Time Based Evasion [T1497.003]']
     mbc: ['Anti-Behavioral Analysis::Dynamic Analysis Evasion::Delayed Execution [B0003.003]']
@@ -167,18 +167,20 @@ rule:
   meta:
     name: encode data using XOR
     namespace: data-manipulation/encoding/xor
-    description: XORs with a non-zero value inside a loop, the shape of a XOR decode or encode routine.
-    scopes: {static: function}
+    description: XORs with a non-zero value inside a tight loop (a block that jumps back to itself), the shape of a XOR decode or encode routine. Hash and checksum constants in the same block rule it out.
+    scopes: {static: basic block}
     att&ck: ['Defense Evasion::Obfuscated Files or Information [T1027]']
     mbc: ['Data::Encode Data::XOR [C0026.002]']
   features:
     - and:
-      - characteristic: loop
+      - characteristic: tight loop
       - characteristic: nzxor
       - not:
-        - match: hash data using FNV
-      - not:
-        - match: hash data with CRC32
+        - or:
+          - number: 0xEDB88320 = CRC32
+          - number: 0x04C11DB7 = CRC32
+          - number: 0x01000193 = FNV prime
+          - number: 0x82F63B78 = CRC32C
 ---
 rule:
   meta:
@@ -280,16 +282,20 @@ rule:
 ---
 rule:
   meta:
-    name: encrypt data using RC4 key schedule
+    name: encrypt data using RC4
     namespace: data-manipulation/encryption/rc4
-    description: Fills a 256 entry table in a loop and then swaps bytes in a second loop, the RC4 key schedule shape.
+    description: Fills a 256 entry table in a tight loop and XORs data in another loop of the same function, the RC4 key schedule and keystream shape.
     scopes: {static: function}
     mbc: ['Cryptography::Encrypt Data::RC4 [C0027.009]']
   features:
     - and:
-      - characteristic: loop
+      - basic block:
+        - and:
+          - characteristic: tight loop
+          - number: 0x100
       - count(number(0x100)): 2 or more
-      - count(mnemonic(movzx)): 4 or more
+      - characteristic: nzxor
+      - characteristic: loop
       - not:
         - match: hash data with CRC32
 ---
@@ -1255,9 +1261,8 @@ rule:
   meta:
     name: parse PE header
     namespace: load-code/pe
-    description: Checks for both the MZ and the PE signatures, which loaders and packers do before mapping an image by hand.
+    description: Checks for both the MZ and the PE signatures. Loaders and packers do this before mapping an image by hand, and so do C runtimes that inspect their own image, so it is informational.
     scopes: {static: function}
-    att&ck: ['Defense Evasion::Reflective Code Loading [T1620]']
   features:
     - and:
       - number: 0x5A4D = IMAGE_DOS_SIGNATURE

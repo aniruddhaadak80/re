@@ -2,7 +2,7 @@
 import type { TriageCapability, TriageResult } from './index.js';
 
 /** Namespaces whose capabilities malware leans on; used for the profile and SARIF levels. */
-export const SUSPICIOUS_NS = ['host-interaction/process/inject', 'anti-analysis', 'persistence', 'collection/keylog', 'collection/credentials', 'communication/c2', 'impact', 'linking/runtime-linking/peb-walk', 'host-interaction/process/memory/rwx', 'executable/pe/embedded'];
+export const SUSPICIOUS_NS = ['host-interaction/process/inject', 'anti-analysis/anti-debugging', 'anti-analysis/anti-vm', 'anti-analysis/obfuscation', 'anti-analysis/packer', 'persistence', 'collection/keylog', 'collection/credentials', 'communication/c2', 'impact', 'linking/runtime-linking/peb-walk', 'host-interaction/process/memory/rwx', 'executable/pe/embedded'];
 
 /** SARIF 2.1.0: one rule per capability, one result per match, with file offsets as byte regions. */
 export function triageToSarif(r: TriageResult, uri = r.file.name ?? 'input.bin'): Record<string, unknown> {

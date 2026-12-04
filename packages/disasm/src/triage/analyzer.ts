@@ -34,7 +34,7 @@ export const triageAnalyzer: Analyzer = {
     const ids = [...new Set(r.capabilities.flatMap((c) => c.attack.map((a) => a.id)))];
     if (ids.length) ctx.report.meta.attack = [...new Set([...((ctx.report.meta.attack as string[] | undefined) ?? []), ...ids])];
     if (r.summary.profile === 'suspicious') {
-      const flagged = r.capabilities.filter((c) => /^(anti-analysis|persistence|collection\/(keylog|credentials)|communication\/c2|impact|host-interaction\/process\/(inject|memory\/rwx)|linking\/runtime-linking\/peb-walk|executable\/pe\/embedded)/.test(c.namespace ?? ''));
+      const flagged = r.capabilities.filter((c) => /^(anti-analysis\/(anti-debugging|anti-vm|obfuscation|packer)|persistence|collection\/(keylog|credentials)|communication\/c2|impact|host-interaction\/process\/(inject|memory\/rwx)|linking\/runtime-linking\/peb-walk|executable\/pe\/embedded)/.test(c.namespace ?? ''));
       ctx.report.findings.push({
         id: 'triage.profile', analyzer: 'triage', title: 'Capability profile typical of malware', severity: 'medium',
         detail: `${r.summary.profileReason} Capabilities: ${flagged.map((c) => c.name).join(', ')}.`,

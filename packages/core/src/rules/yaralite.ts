@@ -306,25 +306,6 @@ function parseHex(id: string, ruleName: string, src: string): Extract<StrDef, { 
     return fail('unclosed (');
   };
   while (i < toks.length) {
-      const t = toks[i++]!;
-      if (t === ')') return opts;
-      if (t === '|') { opts.push([]); continue; }
-      if (t === '(') {
-        // nested alternatives: expand into the current options
-        const inner = readAlt();
-        const next: HexByte[][] = [];
-        for (const o of opts.splice(opts.length - 1, 1)) for (const x of inner) next.push([...o, ...x]);
-        opts.push(...next);
-        if (opts.length > YARA_LIMITS.maxHexVariants) fail('too many alternatives');
-        continue;
-      }
-      if (t.startsWith('[')) fail('jumps inside alternatives are not supported');
-      if (!/^~?[0-9a-fA-F?]{2}$/.test(t)) fail(`unexpected "${t}"`);
-      opts[opts.length - 1]!.push(parseHexByte(t));
-    }
-    return fail('unclosed (');
-  };
-  while (i < toks.length) {
     const t = toks[i++]!;
     if (t === '(') { els.push({ kind: 'alt', opts: readAlt() }); continue; }
     if (t.startsWith('[')) {

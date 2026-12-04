@@ -19,7 +19,7 @@ export const SCOPES: Scope[] = ['instruction', 'basic block', 'function', 'file'
 
 export type FeatureKind =
   | 'api' | 'import' | 'export' | 'string' | 'substring' | 'bytes' | 'number' | 'offset' | 'mnemonic'
-  | 'characteristic' | 'section' | 'os' | 'arch' | 'format' | 'match' | 'unsupported';
+  | 'characteristic' | 'section' | 'os' | 'arch' | 'format' | 'match' | 'basic blocks' | 'unsupported';
 
 export interface Feature {
   kind: FeatureKind;
@@ -132,7 +132,8 @@ const KNOWN_CHARACTERISTICS = new Set([
 
 /** Parses one feature from a YAML key and value. */
 function parseFeature(key: string, raw: unknown, warn: (m: string) => void): Feature {
-  const text = `${key}: ${String(raw)}`;
+  // YAML turns 0xEDB88320 into a number; show numbers in hex as rule authors write them
+  const text = typeof raw === 'number' && Number.isInteger(raw) ? `${key}: ${raw < 0 ? '-' : ''}0x${Math.abs(raw).toString(16).toUpperCase()}` : `${key}: ${String(raw)}`;
   const k = key.trim();
   const opm = /^operand\[\d+\]\.(number|offset)$/.exec(k);
   const kind = (opm ? opm[1] : k) as FeatureKind;
@@ -182,9 +183,10 @@ function parseFeature(key: string, raw: unknown, warn: (m: string) => void): Fea
 }
 
 function parseCount(key: string, raw: unknown, warn: (m: string) => void): RuleNode {
-  const m = /^count\(\s*([\w.[\]]+)\s*(?:\(\s*(.*)\s*\))?\s*\)$/s.exec(key.trim());
-  if (!m) throw new Error(`bad count "${key}"`);
-  const f = m[2] !== undefined ? parseFeature(m[1]!, m[2], warn) : parseFeature('characteristic', m[1]!, warn);
+  const bb = /^count\(\s*basic blocks\s*\)$/.exec(key.trim());
+  const m = bb ? null : /^count\(\s*([\w.[\]/]+)\s*(?:\(\s*(.*)\s*\))?\s*\)$/s.exec(key.trim());
+  if (!bb && !m) throw new Error(`bad count "${key}"`);
+  const f: Feature = bb ? { kind: 'basic blocks', value: 'basic blocks', text: 'basic blocks' } : m![2] !== undefined ? parseFeature(m![1]!, m![2], warn) : parseFeature('characteristic', m![1]!, warn);
   const v = String(raw).trim();
   let min: number, max: number;
   let mm: RegExpExecArray | null;

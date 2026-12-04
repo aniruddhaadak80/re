@@ -89,11 +89,12 @@ function evalFeature(f: Feature, c: EvalCtx): Result {
       }
       return locs.length ? { ok: true, ev: [{ feature: f.text, locs }] } : NO;
     }
-    case 'unsupported': return NO;
+    case 'basic blocks': case 'unsupported': return NO;
   }
 }
 
 function countFeature(f: Feature, c: EvalCtx): number {
+  if (f.kind === 'basic blocks') return c.children.blocks?.length ?? 0;
   if (f.kind === 'string' || f.kind === 'substring') {
     let n = 0;
     for (const [s, l] of c.fs.strings) if (f.kind === 'substring' ? s.includes(String(f.value)) : f.re ? (f.re.lastIndex = 0, f.re.test(s)) : s === f.value) n += l.length;
@@ -125,7 +126,7 @@ function evalNode(n: RuleNode, c: EvalCtx): Result {
     case 'count': {
       const k = countFeature(n.f, c);
       if (k < n.min || k > n.max) return NO;
-      if (k === 0) return { ok: true, ev: [] };
+      if (k === 0 || n.f.kind === 'basic blocks') return { ok: true, ev: n.f.kind === 'basic blocks' ? [{ feature: `count(basic blocks) = ${k}`, locs: [] }] : [] };
       const r = evalFeature(n.f, c);
       return { ok: true, ev: r.ev.map((e) => ({ ...e, feature: `count(${n.f.text}) = ${k}` })) };
     }
@@ -150,6 +151,27 @@ function evalNode(n: RuleNode, c: EvalCtx): Result {
       return n.scope === c.scope ? evalNode(n.child, c) : NO;
     }
   }
+}
+
+/**
+ * AArch64 and ARM build 32 and 64 bit constants with mov/movz followed by movk (and movw/movt on ARM).
+ * The combined value is added as a number at the instruction that completes it, so rules can match
+ * constants such as 0xEDB88320 on ARM the way they do on x86.
+ */
+function armWideConstant(ins: Insn, regs: Map<string, number>, fs: FeatureSet): void {
+  const m = /^([wxr]\d+|ip|fp|lr), #(0x[0-9a-f]+|\d+)(?:, lsl #(\d+))?$/.exec(ins.operands);
+  const mn = ins.mnemonic;
+  if (!m || !/^(mov|movz|movk|movw|movt)$/.test(mn)) { const dst = /^([wxr]\d+)/.exec(ins.operands)?.[1]; if (dst) regs.delete(dst); return; }
+  const reg = m[1]!.replace(/^x/, 'w');
+  const imm = m[2]!.startsWith('0x') ? parseInt(m[2]!, 16) : parseInt(m[2]!, 10);
+  const shift = m[3] ? parseInt(m[3], 10) : mn === 'movt' ? 16 : 0;
+  if (mn === 'movk' || mn === 'movt') {
+    const cur = regs.get(reg);
+    if (cur === undefined) return;
+    const v = Number((BigInt(cur) & ~(0xffffn << BigInt(shift))) | (BigInt(imm) << BigInt(shift)));
+    regs.set(reg, v);
+    fs.add(`number:${v}`, ins.address);
+  } else regs.set(reg, imm * 2 ** shift);
 }
 
 /** Rules grouped by scope, each group in dependency order (rules a rule matches come first). */
@@ -237,7 +259,15 @@ export function runEngine(p: Program | undefined, bytes: Uint8Array, rules: CapR
     const ctx: FileContext = makeContext(p);
     p.discover();
     if (!p.discoveryComplete) notes.push('function discovery hit its time budget; some functions may be missing');
-    const funcs = [...p.functions.values()].filter((f) => !f.isImportStub).sort((a, b) => a.addr - b.addr);
+    const isStubSection = (a: number) => /^(\.plt|\.iplt|__stubs|__stub_helper|\.MIPS\.stubs)/.test(p.mem.sectionName(a) ?? '');
+    // stubs the loader could not name (stripped PIE builds): a few instructions that load one import slot and jump
+    for (const f of p.functions.values()) {
+      if (f.isImportStub || !isStubSection(f.addr)) continue;
+      const af = p.analyzeTransient(f.addr);
+      const slot = af && af.insnCount <= 8 ? af.dataRefs.find((d) => d.kind === 'import-slot') : undefined;
+      if (slot?.value) ctx.stubAlias.set(f.addr, slot.value);
+    }
+    const funcs = [...p.functions.values()].filter((f) => !f.isImportStub && !isStubSection(f.addr)).sort((a, b) => a.addr - b.addr);
     total = funcs.length;
     const budget = new Budget(opts.budgetMs ?? 15_000);
     const maxF = opts.maxFunctions ?? 20_000;
@@ -254,8 +284,10 @@ export function runEngine(p: Program | undefined, bytes: Uint8Array, rules: CapR
       for (const b of af.blocks) {
         const bbFs = new FeatureSet();
         const insns: { ins: Insn; fs: FeatureSet }[] = [];
+        const wide = new Map<string, number>();
         for (const ins of b.insns) {
           const ifs = insnFeatures(ctx, af, ins, dataAt, callAt);
+          armWideConstant(ins, wide, ifs);
           for (const r of instRules) {
             const res = evalNode(r.node, { fs: ifs, globals, children: {}, scope: 'instruction' });
             if (res.ok) { record(r, { scope: 'instruction', at: ins.address, func: af.addr, ev: res.ev }); addMatch(ifs, r, ins.address); }
