@@ -156,7 +156,7 @@ abstract class Base {
     for (let i = 0; i < n; i++) {
       const r = this.env.argRegs[i]!;
       const pw = proto?.params[i] !== undefined ? typeWidth(proto.params[i]!, this.env.ptr) : undefined;
-      args.push(this.reg(r, pw ?? this.argW.get(r) ?? this.env.ptr));
+      args.push(this.reg(r, pw ?? this.argW.get(r) ?? 0));
     }
     let w = proto ? typeWidth(proto.ret, this.env.ptr) : 0;
     let isVoid = proto ? w === 0 : false;
@@ -728,7 +728,22 @@ export function liftEnv(p: Program, af: AnalyzedFunction): LiftEnv {
   return {
     p, af, arch: p.arch, argRegs: abi.argRegs, retReg: abi.retReg, ptr: p.img.bits / 8,
     clob: [...callClobbered(p.arch, abi.win64)],
-    paramsOf: (a) => { try { return p.flow(a)?.params.length; } catch { return undefined; } },
+    paramsOf: (a) => {
+      try {
+        const f = p.flow(a);
+        const callee = p.analyze(a);
+        if (!f || !callee) return undefined;
+        let last = f.params.length - 1;
+        // arguments passed straight through to a known library call are parameters too
+        for (const [at, cf] of f.calls) {
+          const site = callee.calls.find((c) => c.at === at);
+          const name = site?.name ?? (site?.target !== undefined ? p.nameOf(site.target) : undefined);
+          const n = protoOf(name)?.params.length ?? 0;
+          cf.args.slice(0, n).forEach((v, i) => { if (v.t === 'entry' && v.r === abi.argRegs[i] && i > last) last = i; });
+        }
+        return last + 1;
+      } catch { return undefined; }
+    },
     returnsValue: (a) => {
       try {
         const f = p.flow(a);

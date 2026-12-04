@@ -91,7 +91,13 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
     if ((n.kind === 'ret' || n.kind === 'stop')) n.succ = [];
     if (n.kind === 'cond' && n.succ[0] === n.succ[1]) { n.kind = 'jump'; n.succ = [n.succ[0]!]; }
   }
-  const smallTerm = (id: number): boolean => { const n = nodes.get(id); return !!n && (n.kind === 'ret' || n.kind === 'stop') && id !== entry && smallTermRaw(id); };
+  const smallTerm = (id: number, depth = 0): boolean => {
+    const n = nodes.get(id);
+    if (!n || id === entry || depth > 3 || !smallTermRaw(id)) return false;
+    if (n.kind === 'ret' || n.kind === 'stop') return true;
+    // a short chain of jumps that ends the function (call; return)
+    return n.kind === 'jump' && n.succ[0] !== id && smallTerm(n.succ[0]!, depth + 1);
+  };
   const conds = new Map<number, SCond>();
   for (const n of nodes.values()) if (n.kind === 'cond') conds.set(n.id, { k: 'leaf', id: n.id });
 
@@ -219,7 +225,18 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
   const stats: StructureStats = { gotos: 0, loops: 0, ifs: 0, switches: 0, labels: 0 };
   const emitted = new Set<number>();
   const openLoops = new Set<number>();
-  const dup = (id: number) => smallTerm(id) && !loops.has(id);
+  const dup = (id: number): boolean => smallTerm(id) && !loops.has(id) && !loopMember(id);
+  const loopMember = (id: number): boolean => { for (const b of loops.values()) if (b.has(id)) return true; return false; };
+  /** the AST for a duplicated tail: its blocks in order */
+  const dupNodes = (id: number): SAst[] => {
+    const out: SAst[] = [];
+    for (let x: number | undefined = id, g = 0; x !== undefined && g < 8; g++) {
+      out.push({ k: 'block', id: x });
+      const n = nodes.get(x)!;
+      x = n.kind === 'jump' ? n.succ[0] : undefined;
+    }
+    return out;
+  };
 
   const loopExit = (h: number, body: Set<number>): number | undefined => {
     const counts = new Map<number, number>();
@@ -240,7 +257,7 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
     if (t === ctx.follow) return undefined;
     if (ctx.loopHead !== undefined && t === ctx.loopHead) { out.push({ k: 'continue' }); return undefined; }
     if (ctx.brk !== undefined && t === ctx.brk) { out.push({ k: 'break' }); return undefined; }
-    if (dup(t)) { out.push({ k: 'block', id: t }); return undefined; }
+    if (dup(t)) { out.push(...dupNodes(t)); return undefined; }
     const inLoop = !ctx.loopBody || ctx.loopBody.has(t) || t !== ctx.loopExit;
     if (mayInline && !emitted.has(t) && inLoop && dominates(owner, t) && ctx.depth < maxDepth) return t;
     out.push({ k: 'goto', to: t });
@@ -251,7 +268,7 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
     let b: number | undefined = start;
     for (let guard = 0; b !== undefined && guard < 1000000; guard++) {
       if (b === ctx.follow) return;
-      if (dup(b)) { out.push({ k: 'block', id: b }); return; }
+      if (dup(b)) { out.push(...dupNodes(b)); return; }
       if (emitted.has(b) && !(loops.has(b) && !openLoops.has(b))) { out.push({ k: 'goto', to: b }); return; }
       const n: SNode = nodes.get(b)!;
       const body = loops.get(b);
@@ -261,7 +278,16 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
         const exit = loopExit(b, body);
         out.push({ k: 'label', id: b });
         const lbody: SAst[] = [];
-        seq(b, { loopHead: b, loopExit: exit, loopBody: body, brk: exit, depth: ctx.depth + 1 }, lbody);
+        const lctx: Ctx = { loopHead: b, loopExit: exit, loopBody: body, brk: exit, depth: ctx.depth + 1 };
+        seq(b, lctx, lbody);
+        // loop blocks reached only by gotos inside the body: place them at the end of the body
+        for (let g = 0; g < 1000; g++) {
+          const rest = rpo.filter((x) => body.has(x) && !emitted.has(x) && !dup(x) && dominates(b, x) && (!loops.has(x) || !openLoops.has(x)));
+          if (!rest.length) break;
+          const last = lastReal(lbody);
+          if (!last || !isJump(last, (id) => { const k = nodes.get(id)?.kind; return k === 'ret' || k === 'stop'; })) lbody.push({ k: 'continue' });
+          seq(rest[0]!, lctx, lbody);
+        }
         out.push({ k: 'loop', form: 'while', body: lbody, head: b });
         if (exit === undefined) return;
         const owner = b;
@@ -333,7 +359,7 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
     seq(next, { depth: 0 }, ast);
   }
 
-  let res = rewrite(ast, empty);
+  let res = rewrite(ast, empty, (id) => { const k = nodes.get(id)?.kind; return k === 'ret' || k === 'stop'; });
   const targets = new Set<number>();
   walk(res, (a) => { if (a.k === 'goto') targets.add(a.to); });
   res = filterLabels(res, targets);
@@ -418,24 +444,24 @@ function hasOwnContinue(list: SAst[]): boolean {
   return false;
 }
 
-function rewrite(list: SAst[], empty: (id: number) => boolean): SAst[] {
+function rewrite(list: SAst[], empty: (id: number) => boolean, terminal: (id: number) => boolean): SAst[] {
   const out: SAst[] = [];
   for (const a of list) {
     if (a.k === 'if') {
-      let th = rewrite(a.then, empty);
-      let el = a.else ? rewrite(a.else, empty) : undefined;
+      let th = rewrite(a.then, empty, terminal);
+      let el = a.else ? rewrite(a.else, empty, terminal) : undefined;
       let c = a.c;
       if (el && el.length === 0) el = undefined;
       if (th.length === 0 && el) { th = el; el = undefined; c = notC(c); }
       if (th.length === 0 && !el) continue; // conditions are side effect free
       const lt = lastReal(th);
-      if (el && lt && (lt.k === 'break' || lt.k === 'continue' || lt.k === 'goto')) { out.push({ k: 'if', c, then: th }); out.push(...el); continue; }
+      if (el && lt && isJump(lt, terminal)) { out.push({ k: 'if', c, then: th }); out.push(...el); continue; }
       out.push({ k: 'if', c, then: th, ...(el ? { else: el } : {}) });
       continue;
     }
-    if (a.k === 'switch') { out.push({ ...a, cases: a.cases.map((x) => ({ ...x, body: rewrite(x.body, empty) })) }); continue; }
+    if (a.k === 'switch') { out.push({ ...a, cases: a.cases.map((x) => ({ ...x, body: rewrite(x.body, empty, terminal) })) }); continue; }
     if (a.k === 'loop') {
-      let body = stripTrailingContinue(rewrite(a.body, empty));
+      let body = stripTrailingContinue(rewrite(a.body, empty, terminal));
       let form: 'while' | 'dowhile' = a.form;
       let c = a.c;
       if (c === undefined) {

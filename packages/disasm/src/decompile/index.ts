@@ -59,7 +59,7 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
   const notes: string[] = [];
   if (af.truncated) notes.push('analysis of this function was truncated; the output is partial');
   const isMain = af.name === 'main' || af.name === '_main' || af.name === 'wmain';
-  const ssa = new Ssa(blocks, params, { retReg: abi.retReg, entryLocs: [...abi.argRegs], ...(isMain ? { returnsValue: true } : {}) });
+  const ssa = new Ssa(blocks, params, { retReg: abi.retReg, argRegs: abi.argRegs, entryLocs: [...abi.argRegs], ...(isMain ? { returnsValue: true } : {}) });
   const sres = ssa.run();
   const lb = ssa.blocks;
   const byId = new Map(lb.map((b) => [b.id, b] as const));
@@ -111,6 +111,12 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     const D = P.succ.find((x) => x !== n.id)!;
     // the switched value: the compared operand, with a constant bias folded back in
     let e = br.c.a, bias = 0;
+    // a temporary that only held "value - bias" for the compare and the table index: use its definition
+    if (e.k === 'var') {
+      const name = e.name;
+      const di = pb.stmts.map((x, i) => ({ x, i })).reverse().find(({ x }) => x.k === 'set' && x.loc === name);
+      if (di && di.x.k === 'set' && readCount(lb, name, br) === 0 && defCount(lb, name) === 1) { e = di.x.e; pb.stmts.splice(di.i, 1); }
+    }
     if (e.k === 'bin' && e.op === '-' && e.b.k === 'const') { bias = e.b.v; e = e.a; }
     else if (e.k === 'bin' && e.op === '+' && e.b.k === 'const') { bias = -e.b.v; e = e.a; }
     else if (sw.bias) { e = simplify({ k: 'bin', op: '+', a: e, b: { k: 'const', v: sw.bias, w: 8 }, w: 8 }); bias = sw.bias; }
@@ -165,7 +171,9 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     if (!b) return false;
     const t = term(b);
     if (!t || !(t.k === 'ret' || t.k === 'tail' || t.k === 'trap')) {
-      if (!(b.exit === 'noreturn' && b.stmts.length <= 2)) return false;
+      // a short block that falls into a return (the structurer checks the whole chain)
+      const n = nodes.find((x) => x.id === id);
+      if (!(b.exit === 'noreturn' && b.stmts.length <= 2) && !(n?.kind === 'jump' && b.stmts.length <= 2)) return false;
     }
     return b.stmts.length <= 3 && b.stmts.every((s) => exprsOf(s).every((e) => printer.expr(e).length < 80));
   };
@@ -227,9 +235,13 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
           const b = byId.get(a.id);
           const t = b ? b.stmts.find((s) => s.k === 'switch') : undefined;
           push(ind, `switch (${se ? printer.expr(se.e) : 'index'}) {`, t?.at ?? a.id);
-          for (const c of a.cases) {
+          const asChar = !!se && isCharExpr(se.e, lb);
+          const key = (c: { vals: (number | 'default')[] }) => { const n = c.vals.filter((v): v is number => v !== 'default'); return n.length ? Math.min(...n) : Infinity; };
+          // case bodies never fall through (each ends in break, return, continue or goto), so order by value
+          const cases = [...a.cases].sort((x, y) => key(x) - key(y));
+          for (const c of cases) {
             const vals = [...c.vals].sort((x, y) => (x === 'default' ? 1 : y === 'default' ? -1 : (x as number) - (y as number)));
-            const shown = vals.slice(0, 16).map((v) => (v === 'default' ? 'default:' : `case ${v}:`));
+            const shown = vals.slice(0, 16).map((v) => (v === 'default' ? 'default:' : `case ${caseLabel(v, asChar)}:`));
             push(ind, shown.join(' ') + (vals.length > 16 ? ` /* +${vals.length - 16} more values */` : ''));
             emitList(c.body, ind + 1);
           }
@@ -243,12 +255,12 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     }
   };
   emitList(st.ast, 1);
+  if (!sres.returnsValue && !isMain && lines.length && lines[lines.length - 1]!.text === '  return;') lines.pop();
 
   // ----- signature and declarations -----
-  let retW = 0;
-  for (const b of lb) for (const s of b.stmts) if (s.k === 'ret' && s.e) retW = Math.max(retW, s.e.k === 'var' ? (types.get(s.e.name)?.ptr ? 8 : s.e.w) : 8);
+  const retW = sres.retW;
   const retType = isMain ? 'int' : sres.returnsValue ? (retTypeOf(lb, types) ?? typeName({ w: retW || 8 })) : 'void';
-  const paramList = params.map((r, i) => ({ name: 'a' + (i + 1), reg: r, type: typeName(types.get('a' + (i + 1)) ?? { w: 8 }) }));
+  const paramList = sres.params.map((r, i) => ({ name: 'a' + (i + 1), reg: r, type: typeName(types.get('a' + (i + 1)) ?? { w: 8 }) }));
   const sig = `${retType} ${safeName(af.name)}(${paramList.length ? paramList.map((x) => `${x.type}${x.type.endsWith('*') ? '' : ' '}${x.name}`).join(', ') : 'void'})`;
   const locals: { name: string; type: string; storage: string }[] = [];
   const used = new Set<string>();
@@ -256,7 +268,7 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
   for (const [n, v] of sres.vars) {
     if (v.kind === 'param' || !used.has(n)) continue;
     const t = typeName(types.get(n) ?? { w: v.w });
-    locals.push({ name: n, type: t, storage: v.kind === 'reg' ? 'register value at entry' : v.kind === 'undef' ? 'register clobbered by a call' : 'register' });
+    locals.push({ name: n, type: t, storage: v.kind === 'reg' ? 'register value at entry' : v.kind === 'undef' ? 'register clobbered by a call' : '' });
   }
   for (const [off] of [...slotW.entries()].sort((a, b) => a[0] - b[0])) {
     const n = slotName(off);
@@ -267,7 +279,7 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     { text: `// ${af.name} @ ${hx(af.addr)}: ${af.insnCount} instructions, ${af.blocks.length} blocks; structured decompile (${arch}, ${abi.name})` },
     { text: `${sig}`, addr: hx(af.addr) },
     { text: '{' },
-    ...locals.map((l) => ({ text: `  ${l.type}${l.type.endsWith('*') ? '' : ' '}${l.name}; // ${l.storage}` })),
+    ...locals.map((l) => ({ text: `  ${l.type}${l.type.endsWith('*') ? '' : ' '}${l.name};${l.storage ? ' // ' + l.storage : ''}` })),
     ...(locals.length ? [{ text: '' }] : []),
   ];
   const all = [...header, ...lines, ...(truncated ? [{ text: `  // ... truncated after ${maxLines} lines` }] : []), { text: '}' }];
@@ -280,6 +292,38 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     stats: { ...st.stats, blocks: af.blocks.length, instructions: af.insnCount, folded: sres.folded, truncated },
     notes,
   };
+}
+
+function readCount(lb: LBlock[], name: string, skip: Stmt): number {
+  let n = 0;
+  for (const b of lb) for (const s of b.stmts) {
+    if (s === skip || s.k === 'switch') continue;
+    for (const e of exprsOf(s)) walkE(e, (x) => { if (x.k === 'var' && x.name === name) n++; });
+  }
+  return n;
+}
+
+function defCount(lb: LBlock[], name: string): number {
+  let n = 0;
+  for (const b of lb) for (const s of b.stmts) if (s.k === 'set' && s.loc === name) n++;
+  return n;
+}
+
+function walkE(e: Expr, f: (x: Expr) => void): void { f(e); for (const c of kids(e)) walkE(c, f); }
+
+/** the switched value is a character: a byte loaded from memory (directly or through one variable) */
+function isCharExpr(e: Expr, lb: LBlock[]): boolean {
+  const byteLoad = (x: Expr): boolean => (x.k === 'load' && x.w === 1) || (x.k === 'cast' && byteLoad(x.a));
+  if (byteLoad(e)) return true;
+  if (e.k !== 'var') return false;
+  const defs: Expr[] = [];
+  for (const b of lb) for (const s of b.stmts) if (s.k === 'set' && s.loc === e.name) defs.push(s.e);
+  return defs.length > 0 && defs.every(byteLoad);
+}
+
+function caseLabel(v: number, asChar: boolean): string {
+  if (asChar && v >= 0x20 && v < 0x7f) { const c = String.fromCharCode(v); return c === "'" || c === '\\' ? `'\\${c}'` : `'${c}'`; }
+  return Math.abs(v) > 0xffff ? (v < 0 ? '-0x' + (-v).toString(16) : '0x' + v.toString(16)) : String(v);
 }
 
 function retTypeOf(lb: LBlock[], types: Map<string, VType>): string | undefined {

@@ -63,7 +63,7 @@ export class Printer {
         const n = e.k === 'var' ? e.name : this.c.slotName(e.off);
         const dw = this.declW(e);
         const t = this.varType(e);
-        if (dw !== undefined && e.w < dw && !t?.ptr) return wrap(`(${intName(e.w)})${n}`, 14);
+        if (dw !== undefined && e.w > 0 && e.w < dw && !t?.ptr) return wrap(`(${intName(e.w)})${n}`, 14);
         return n;
       }
       case 'saddr': return wrap('&' + this.c.slotName(e.off), 14);
@@ -84,6 +84,7 @@ export class Printer {
         const uns = e.op.endsWith('u') && e.op !== '/u' ? true : e.op === '/u' || e.op === '%u';
         let a = this.expr(e.a, p);
         if (uns) a = `(${intName(e.w, true)})${this.expr(e.a, 14)}`;
+        else if ((e.op === '+' || e.op === '-') && ((e.a.k === 'addr' && e.a.str === undefined && !e.a.func && e.a.name) || e.a.k === 'saddr')) a = `(uint8_t *)${this.expr(e.a, 14)}`;
         const b = this.expr(e.b, p + 1);
         return wrap(`${a} ${op} ${b}`, p);
       }
@@ -94,6 +95,7 @@ export class Printer {
         if (e.a.k === 'load' && e.w > e.a.w) return this.lvalue(e.a.addr, e.a.w, prec, e.signed);
         if (e.w > iw) {
           if (e.signed) return this.expr(e.a, prec);
+          if ((e.a.k === 'var' || e.a.k === 'slot') && (this.declW(e.a) ?? 0) > iw) return wrap(`(${intName(iw, true)})${e.a.k === 'var' ? e.a.name : this.c.slotName(e.a.off)}`, 14);
           if ((e.a.k === 'var' || e.a.k === 'slot')) {
             const t = this.varType(e.a);
             if (t?.unsigned || t?.ptr) return this.expr(e.a, prec);
@@ -117,7 +119,7 @@ export class Printer {
       case 'lor': return wrap(`${this.expr(e.a, 4)} || ${this.expr(e.b, 5)}`, 4);
       case 'tern': return wrap(`${this.expr(e.c, 4)} ? ${this.expr(e.a, 3)} : ${this.expr(e.b, 3)}`, 3);
       case 'call': {
-        const fn = e.name ?? `(*${this.expr(e.fn, 14)})`;
+        const fn = e.name ?? (e.fn.k === 'load' ? `(*(void (**)())${this.expr(e.fn.addr, 14)})` : `((void (*)())${this.expr(e.fn, 14)})`);
         return `${fn}(${e.args.map((a) => this.expr(a, 2)).join(', ')})${e.note ? ` /* ${e.note.replace(/\*\//g, '* /')} */` : ''}`;
       }
       case 'loc': return e.loc;
@@ -142,6 +144,11 @@ export class Printer {
       return sw === w ? n : wrap(`*(${T} *)&${n}`, 14);
     }
     const s = splitAddr(addr);
+    if (s.base && s.base.k === 'addr' && s.base.name && !s.base.name.includes('+') && !s.base.name.startsWith('[') && s.base.str === undefined && s.off % w === 0 && (!s.index || s.scale === w) && w <= 8) {
+      const k = s.off / w;
+      const ix = s.index ? (k ? `${this.expr(s.index, 12)} + ${num(k)}` : this.expr(s.index)) : num(k);
+      return `((${T} *)&${s.base.name})[${ix}]`;
+    }
     if (s.base && (s.base.k === 'var' || s.base.k === 'slot')) {
       const t = this.varType(s.base);
       const bn = this.expr(s.base, 16);
@@ -162,7 +169,15 @@ export class Printer {
 
   stmt(s: Stmt, returnsValue: boolean): string[] {
     switch (s.k) {
-      case 'set': return [`${s.loc} = ${this.expr(s.e, 2)};`];
+      case 'set': {
+        // compound assignment: v = v + k  ->  v += k ; v = v + 1 -> v++
+        const e = s.e;
+        if (e.k === 'bin' && e.a.k === 'var' && e.a.name === s.loc && (e.a.w === 0 || e.a.w >= (this.declW(e.a) ?? 0)) && !e.op.endsWith('u')) {
+          if ((e.op === '+' || e.op === '-') && e.b.k === 'const' && e.b.v === 1) return [`${s.loc}${e.op}${e.op};`];
+          return [`${s.loc} ${e.op}= ${this.expr(e.b, 2)};`];
+        }
+        return [`${s.loc} = ${this.expr(s.e, 2)};`];
+      }
       case 'setv': {
         const sw = this.c.slotWidth(s.off);
         const n = this.c.slotName(s.off);
