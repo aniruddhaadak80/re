@@ -53,7 +53,28 @@ export function renderText(x: unknown, indent = '', depth = 0): string {
   return (depth ? '\n' : '') + lines.join('\n');
 }
 
-function command(cmd: string, toolName: string, summary: string): CliCommand {
+interface TreeNodeText { label: string; offset?: number; size?: number; inner?: { offset: number; container: number }; status?: string; detail?: string; children?: TreeNodeText[]; props?: Record<string, unknown> }
+/** Text tree for x-firmware-tree: one line per node with its offset, size and check result. */
+export function renderFwTree(out: unknown): string {
+  const o = out as { found?: boolean; summary?: string; root?: TreeNodeText; problems?: { message: string; offset?: number; severity: string }[]; truncated?: boolean; hint?: string };
+  if (!o.root) return renderText(out);
+  const lines: string[] = [o.summary ?? ''];
+  const mark = (s?: string) => (s === 'ok' ? ' [ok]' : s === 'bad' ? ' [BAD]' : '');
+  const walk = (n: TreeNodeText, pre: string, last: boolean, top: boolean): void => {
+    const where = n.offset !== undefined ? `@0x${n.offset.toString(16)}` : n.inner ? `@+0x${n.inner.offset.toString(16)} in 0x${n.inner.container.toString(16)}` : '';
+    const size = n.size !== undefined ? ` ${n.size} B` : '';
+    const hidden = typeof n.props?.hiddenChildren === 'number' ? ` (+${n.props.hiddenChildren} hidden)` : '';
+    lines.push(`${pre}${top ? '' : last ? '`- ' : '|- '}${n.label}${mark(n.status)} ${where}${size}${n.detail ? `  ${n.detail}` : ''}${hidden}`.trimEnd());
+    const kids = n.children ?? [];
+    kids.forEach((c, i) => walk(c, top ? '' : pre + (last ? '   ' : '|  '), i === kids.length - 1, false));
+  };
+  walk(o.root, '', true, true);
+  if (o.problems?.length) { lines.push('', 'Problems:'); for (const p of o.problems) lines.push(`  [${p.severity}] ${p.message}${p.offset !== undefined ? ` @0x${p.offset.toString(16)}` : ''}`); }
+  if (o.truncated) lines.push('(tree cut short by a size cap)');
+  return lines.join('\n');
+}
+
+function command(cmd: string, toolName: string, summary: string, render: (x: unknown) => string = renderText): CliCommand {
   const tool = TOOLS.find((t) => t.name === toolName);
   if (!tool) throw new Error(`missing tool ${toolName}`);
   const opts = Object.entries(tool.inputSchema).filter(([k]) => k !== 'path' && k !== 'bytes').map(([k, s]) => `[--${k} ${s.type === 'boolean' ? '' : '<' + s.type + '>'}]`.replace(' ]', ']')).join(' ');
@@ -71,7 +92,7 @@ function command(cmd: string, toolName: string, summary: string): CliCommand {
           if ((t === 'object' || t === 'array') && typeof v === 'string' && v.startsWith('@')) input[k] = JSON.parse(utf8(await inputBytes({ path: v.slice(1) })));
         }
         const out = await tool.run(input);
-        console.log(json ? JSON.stringify(out, null, 2) : renderText(out));
+        console.log(json ? JSON.stringify(out, null, 2) : render(out));
         return 0;
       } catch (e) {
         console.error(`${cmd}: ${(e as Error).message}`);
@@ -100,6 +121,8 @@ export const CLI_COMMANDS: CliCommand[] = [
   command('x-macho', 'x_macho_inspect', 'Mach-O load commands and code signature'),
   command('x-firmware', 'x_firmware_scan', 'Find embedded images in a firmware blob'),
   command('x-firmware-parse', 'x_firmware_parse', 'Parse one firmware structure'),
+  command('x-firmware-tree', 'x_firmware_tree', 'Unpack Android boot/OTA/AVB, UEFI and NVRAM, Image4, Qualcomm MBN and UBI as a tree', renderFwTree),
+  command('x-firmware-pack', 'x_firmware_pack', 'Detail for one firmware pack format (OTA ops, NVRAM variables, MBN digests)'),
   command('x-v8', 'x_v8_inspect', 'V8 code cache, snapshot or Hermes bytecode header'),
   command('x-gpu', 'x_gpu_inspect', 'CUDA, PTX, AMDGPU and SPIR-V code objects'),
   command('x-model', 'x_model_inspect', 'GGUF, safetensors and npy model files'),

@@ -8,7 +8,7 @@
 
 import { View, latin1, guid, toHex, crc32 } from '../util.js';
 import { sha256 } from '@revlens/core';
-import { lzmaDecompress, bcjX86Decode } from './lzma.js';
+import { lzmaDecompress, lzmaHeader, bcjX86Decode } from './lzma.js';
 import type { FwNode, FwTree } from './fwtypes.js';
 import { NodeBudget, hx } from './fwtypes.js';
 
@@ -127,7 +127,8 @@ function volumeNode(ctx: Ctx, w: Where, off: number, depth: number): FwNode {
   if (!/^FFS/.test(fs)) return node;
   const large = fs === 'FFS3';
   const fixed = fs === 'FFS1' ? 0x5a : 0xaa;
-  p = (p + 7) & ~7;
+  const al8 = (x: number): number => off + Math.ceil((x - off) / 8) * 8;
+  p = al8(p);
   while (p + 24 <= end) {
     if (!ctx.budget.take()) break;
     let blank = true;
@@ -136,7 +137,7 @@ function volumeNode(ctx: Ctx, w: Where, off: number, depth: number): FwNode {
     const f = fileNode(ctx, w, p, end, depth, large, fixed, erase);
     if (!f) { node.children!.push({ label: 'unparsed data', kind: 'uefi.garbage', ...place(w, p, end - p), status: 'bad' }); break; }
     node.children!.push(f.node);
-    p = (p + f.size + 7) & ~7;
+    p = al8(p + f.size);
   }
   return node;
 }
@@ -203,6 +204,7 @@ function depex(b: Uint8Array, s: number, e: number): string {
 
 function sectionNodes(ctx: Ctx, w: Where, s: number, end: number, depth: number, parent: FwNode): void {
   const b = w.buf;
+  const base = s;
   const v = new View(b, true);
   while (s + 4 <= end) {
     if (!ctx.budget.take()) return;
@@ -230,7 +232,7 @@ function sectionNodes(ctx: Ctx, w: Where, s: number, end: number, depth: number,
       } else if (type === 0x02) guided(ctx, w, s, h, size, depth, n);
     } catch (e) { n.detail = `${n.detail ? `${n.detail}; ` : ''}error: ${(e as Error).message}`; n.status = 'bad'; }
     parent.children!.push(n);
-    s = (s + size + 3) & ~3;
+    s = base + Math.ceil((s + size - base) / 4) * 4;
   }
 }
 
@@ -263,7 +265,7 @@ function guided(ctx: Ctx, w: Where, s: number, h: number, size: number, depth: n
   const d = s + dataOff, e = s + size;
   if (depth >= ctx.maxDepth) return;
   if (name === 'LZMA' || name === 'LZMA + x86 BCJ') {
-    const want = v.has(d + 5, 8) ? Number(v.u64(d + 5)) : 0;
+    const want = lzmaHeader(b, d).unpackedSize ?? 0;
     if (want > ctx.decompBudget) { n.detail += `, ${want} bytes unpacked would pass the decompression budget`; return; }
     const out = lzmaDecompress(b, { offset: d, end: e, maxOut: Math.max(0, Math.min(ctx.decompBudget, 256 << 20)) });
     ctx.decompBudget -= out.length;
@@ -419,7 +421,9 @@ export interface UefiOptions { maxNodes?: number; decompressBudget?: number; max
 /** True when the bytes look like a UEFI image, a firmware volume, a capsule or a bare variable store. */
 export function looksUefi(b: Uint8Array): boolean {
   if (flashDescriptor(b)) return true;
-  if (findVolumes(b, 0, Math.min(b.length, 1 << 20), 1).length) return true;
+  // a volume whose header checksum sums to zero, so a stray "_FVH" string is not enough
+  const v = new View(b, true);
+  for (const off of findVolumes(b, 0, Math.min(b.length, 1 << 20), 4)) { const hl = v.u16(off + 48); if (v.has(off, hl) && sum16(v, off, hl) === 0) return true; }
   const s = latin1(b.subarray(0, 4));
   return s === '$VSS' || s === 'NVAR' || (b.length > 28 && ['AAF32C78-947B-439A-A180-2E144EC37792', 'DDCF3616-3275-4164-98B6-FE85707FFE7D'].includes(guid(b, 0)));
 }

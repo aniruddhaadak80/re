@@ -145,6 +145,23 @@ test.describe('analyze real samples', () => {
     expect(errors).toEqual([]);
   });
 
+  test('firmware sample opens as a tree with verified boot checks', async ({ page }) => {
+    const errors = watch(page);
+    await page.goto('analyze');
+    await page.getByTestId('sample-android-boot').click();
+    await expect(page.getByTestId('tab-firmware')).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('tab-firmware').click();
+    const tree = page.getByTestId('firmware-tree');
+    await expect(tree).toContainText('Android boot image v4');
+    await expect(tree.locator('[data-kind="avb.vbmeta"]').first()).toContainText('signature ok');
+    await expect(page.getByTestId('firmware-problems')).toContainText('AOSP test key');
+    await page.getByTestId('fw-filter').fill('busybox');
+    await expect(tree).toContainText('bin/busybox');
+    await tree.getByTestId('fw-offset').first().click();
+    await expect(page.getByTestId('tab-hex')).toHaveAttribute('aria-selected', 'true');
+    expect(errors).toEqual([]);
+  });
+
   test('export SARIF downloads valid SARIF 2.1.0', async ({ page }) => {
     await page.goto('analyze');
     await page.getByTestId('sample-suspicious').click();
