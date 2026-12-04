@@ -10,7 +10,7 @@ import { analyze, detectFormat, type AnalyzerContext } from '@revlens/core';
 import {
   firmwarePack, detectFirmwarePack, flattenTree, parseAndroidBoot, parseVendorBoot, parseDtTable, parseVbmeta, parseAvbFooter, parsePayload,
   uefiTree, parseImg4, parseMbn, parseUbi, parseUbifsSuperblock, lzmaDecompress, bcjX86Decode, sha384, sha512, lzssDecode,
-  TOOLS, CLI_COMMANDS, ANALYZERS, renderFwTree, type FwNode,
+  TOOLS, CLI_COMMANDS, ANALYZERS, renderFwTree, scanFirmware, type FwNode,
 } from '../src/node.js';
 import { fx, cached } from './helpers.js';
 
@@ -261,6 +261,15 @@ test('UBI: PEB size, EC/VID CRCs, volume table, static volume CRC, UBIFS superbl
   assert.equal(parseUbifsSuperblock(F('rootfs.ubifs'), 0)?.crcOk, true);
   const t = (await firmwarePack(flip(F('ubi.img'), u.pebSize * 5 + 9)))!;
   assert.ok(t.problems.some((p) => /bad CRCs/.test(p.message)));
+});
+
+test('signature scan finds firmware pack headers at any offset', () => {
+  const types = (f: string) => scanFirmware(F(f)).filter((h) => h.confidence !== 'low').map((h) => `${h.offset}:${h.type}`);
+  assert.deepEqual(types('boot-v4-avb.img').filter((x) => /avb|android/.test(x)), ['0:android-boot', '20480:avb-vbmeta', '131008:avb-footer']);
+  assert.ok(types('ota-update.zip').includes('353:ota-payload'));
+  assert.ok(types('boot-v2.img').includes('20480:android-dt-table'));
+  assert.deepEqual(types('krnl.img4'), ['10:img4', '1666:img4', '3337:img4']);
+  assert.ok(types('ubi.img').includes('50176:ubifs'));
 });
 
 test('hostile input: truncations and byte flips never hang or escape as non Error values', async () => {

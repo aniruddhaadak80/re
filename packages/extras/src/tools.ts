@@ -226,7 +226,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'x_firmware_scan',
-    description: 'Find embedded images at any offset (binwalk style, headers validated): uImage, FIT/DTB, squashfs, cpio, UEFI volumes, TRX, UF2, Android boot and sparse, UBI, JFFS2, CramFS, ext, ELF, PEM, gzip, xz, zstd, lz4, lzma, bzip2, zip, 7z.',
+    description: 'Find embedded images at any offset (binwalk style, headers validated): uImage, FIT/DTB, squashfs, cpio, UEFI volumes, TRX, UF2, Android boot, vendor_boot, sparse, DTBO tables, AVB vbmeta and footers, OTA payloads, Image4, UBI, UBIFS, JFFS2, CramFS, ext, ELF, PEM, gzip, xz, zstd, lz4, lzma, bzip2, zip, 7z.',
     inputSchema: { ...P, start: { type: 'number', description: 'Start offset', optional: true }, end: { type: 'number', description: 'End offset', optional: true }, ...LIMIT },
     async run(i) { const b = await inputBytes(i); const hits = scanFirmware(b, { start: num(i.start, 0), end: i.end !== undefined ? num(i.end, b.length) : undefined, maxHits: 20000 }); return page(hits, num(i.offset, 0), num(i.limit, 200)); },
   },
