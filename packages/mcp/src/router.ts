@@ -174,13 +174,18 @@ export function routeTools(input: { bytes?: Uint8Array; name?: string; goal?: st
   if (!score.size) for (const [i, t] of ['list_findings', 'x_firmware_scan', 'x_search_bytes', 'x_read_bytes', 'scan_rules'].entries()) add(t, 10 - i, 'generic bytes');
   const goal = tokens(input.goal ?? '');
   if (goal.length) {
-    for (const t of input.catalog) {
-      const n = t.name.toLowerCase();
-      const d = t.description.toLowerCase();
+    // rare words count more: "architecture" says more about a tool than "function" does
+    const docs = input.catalog.map((t) => ({ t, n: t.name.toLowerCase(), d: t.description.toLowerCase() }));
+    const weight = new Map(goal.map((g) => {
+      const df = docs.filter((x) => x.n.includes(g) || x.d.includes(g)).length;
+      return [g, df ? Math.log((docs.length + 1) / (df + 1)) : 0];
+    }));
+    for (const { t, n, d } of docs) {
       let s = 0;
-      for (const g of goal) { if (n.includes(g)) s += 4; else if (d.includes(g)) s += 1; }
+      for (const g of goal) { const w = weight.get(g) ?? 0; if (n.includes(g)) s += 2 * w; else if (d.includes(g)) s += w; }
+      s = Math.round(s * 2 * 10) / 10;
       // a tool outside the format route needs a real match, not one common word
-      if (s >= 2 || (s >= 1 && score.has(t.name))) add(t.name, s, 'matches the goal');
+      if (s >= 6 || (s > 0 && score.has(t.name))) add(t.name, s, 'matches the goal');
     }
   }
   const ranked = [...score.entries()].map(([n, v]) => {

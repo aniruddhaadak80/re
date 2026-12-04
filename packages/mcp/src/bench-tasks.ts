@@ -27,7 +27,7 @@ export interface BenchTask {
   ground: BenchGround;
   /** An offset where the ground holds, from the independent reference. */
   refOffset: number;
-  /** Format-specific tools that can answer it. The router is scored on putting one of them in front of the agent. */
+  /** Tools that can answer it (base tools included). The router is scored on putting one of them in front of the agent. */
   expectTools: string[];
   /** A concrete call on an expected tool whose answer contains the expected answer, used by the reference run. */
   probe: { tool: string; args?: Record<string, unknown> };
@@ -47,7 +47,7 @@ export const BENCH_TASKS: readonly BenchTask[] = [
     id: 'elf-interpreter', file: 'samples/ls-linux.elf', tags: ['elf', 'native', 'aarch64'],
     question: 'What is the program interpreter (dynamic loader) path of this ELF executable?',
     answerType: 'exact', answer: '/lib/ld-linux-aarch64.so.1', ground: {}, refOffset: 804,
-    expectTools: ['x_elf_inspect', 'disasm_info', 'x_container', 'get_sections'], probe: { tool: 'x_container' },
+    expectTools: ['get_strings', 'get_sections', 'x_container'], probe: { tool: 'get_strings', args: { contains: 'ld-linux' } },
     reference: 'Python struct: PT_INTERP program header p_offset 804, p_filesz 27',
   },
   {

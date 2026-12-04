@@ -89,7 +89,7 @@ function toNumber(x: unknown): number | undefined {
 
 function answerList(x: unknown): string[] {
   if (Array.isArray(x)) return x.map((v) => norm(v)).filter(Boolean);
-  return String(x ?? '').split(/[\n,;]+/).map((v) => norm(v).replace(/^(and|or)\s+/, '').replace(/^["'`]|["'`.]$/g, '')).filter(Boolean);
+  return String(x ?? '').split(/[\n,;]+|\s+and\s+/).map((v) => norm(v).replace(/^(and|or)\s+/, '').replace(/^["'`]|["'`.]$/g, '')).filter(Boolean);
 }
 
 /** Is the answer right? Exact answers must appear as a whole token; hex answers compare as numbers; sets compare as sets. */
@@ -242,7 +242,7 @@ export async function runRouting(options: ServerOptions & { root?: string } = { 
       const answerable = probe.ok && (Array.isArray(t.answer) ? t.answer.every((a) => containsToken(probe.text, a)) : [t.answer, ...(t.aliases ?? [])].some((a) => containsToken(probe.text, a) || (t.answerType === 'hex' && probe.text.toLowerCase().includes(String(a).toLowerCase()))));
       let offset: number | undefined;
       if (t.ground.hex) {
-        const hit = await s.call('revlens_route', { path, call: 'x_read_bytes', args: { offset: t.ground.offset ?? 0, length: t.ground.hex.length / 2 } });
+        const hit = await s.call('revlens_route', { path, call: 'x_read_bytes', args: { at: t.ground.offset ?? 0, length: t.ground.hex.length / 2 } });
         if (hit.ok && hit.text.replace(/\s+/g, '').toLowerCase().includes(t.ground.hex)) offset = t.ground.offset ?? 0;
       } else {
         const text = (t.ground.text ?? (Array.isArray(t.answer) ? t.answer : [t.answer]))[0]!;

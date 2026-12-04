@@ -22,10 +22,11 @@ test('routes by detected format, not by file name alone', () => {
   assert.ok(elf.routed.some((r) => r.name === 'disasm_pseudocode'), JSON.stringify(elf.routed));
   assert.ok(elf.routed.length <= 5);
   assert.ok(!elf.routed.some((r) => (LOCAL_BASE_TOOLS as readonly string[]).includes(r.name)), 'base tools are never routed twice');
-  // an APK renamed to .bin is still an APK
-  const apk = routeTools({ bytes: new Uint8Array(readFileSync(S('mobile/apk/org.rayg.streaktracker_12.apk'))), name: 'mystery.bin', catalog, slots: 5 });
-  assert.equal(apk.format, 'apk');
-  assert.equal(apk.routed[0]?.name, 'mobile_manifest');
+  // a DEX file renamed to .bin is still a DEX file
+  const dex = routeTools({ bytes: new Uint8Array(readFileSync(S('mobile/java/hello-035.dex'))), name: 'mystery.bin', catalog, slots: 5 });
+  assert.equal(dex.format, 'dex');
+  assert.equal(dex.routed[0]?.name, 'mobile_dex_classes');
+  assert.equal(route('mobile/apk/org.rayg.streaktracker_12.apk').routed[0]?.name, 'mobile_manifest');
   assert.equal(route('managed/dotnet/System.IO.Compression.Brotli.dll').routed[0]?.name, 'managed_dotnet_info');
   assert.equal(route('webrt/fixture.sqlite').routed[0]?.name, 'web_sqlite_tables');
   assert.equal(route('managed/lua/sample.5.4.luac').routed[0]?.name, 'managed_lua_info');
