@@ -14,6 +14,8 @@ export interface SsaOptions {
   /** the function returns a value in retReg (decided by the caller when known) */
   returnsValue?: boolean;
   maxFoldSize?: number;
+  /** argument registers of the calling convention */
+  argRegs?: string[];
 }
 
 export interface SsaResult {
@@ -22,6 +24,10 @@ export interface SsaResult {
   returnsValue: boolean;
   folded: number;
   removed: number;
+  /** register parameters, in calling convention order */
+  params: string[];
+  /** width of the returned register as read at the returns */
+  retW: number;
 }
 
 export class Ssa {
@@ -30,7 +36,8 @@ export class Ssa {
   private entryDef = new Map<string, number>();
   private inMaps: Map<string, number[]>[] = [];
   private idom: number[] = [];
-  private readonly params: string[];
+  private params: string[];
+  private retW = 0;
   private readonly opts: SsaOptions;
 
   constructor(blocks: LBlock[], params: string[], opts: SsaOptions) {
@@ -237,6 +244,8 @@ export class Ssa {
         if (s.k !== 'ret') return;
         if (this.rdAt(bi, si, this.opts.retReg).some((id) => this.defs[id]!.kind === 'set')) returnsValue = true;
       }));
+      // a tail call to a function that returns something returns it too
+      for (const b of this.blocks) for (const s of b.stmts) if (s.k === 'tail' && s.e.k === 'call' && s.e.w !== -1 && (s.e.w > 0 || !s.e.name || !/^sub_/.test(s.e.name))) returnsValue = true;
     }
     if (returnsValue) {
       this.blocks.forEach((b, bi) => b.stmts.forEach((s, si) => {
@@ -245,6 +254,7 @@ export class Ssa {
         let w = 0;
         for (const id of defs) { const st = this.setStmt(id); if (st && st.w > w) w = st.w; }
         b.stmts[si] = { ...s, e: { k: 'loc', loc: this.opts.retReg, w: w || 8, defs } };
+        this.retW = Math.max(this.retW, w);
       }));
     }
     let folded = 0, removed = 0;
@@ -257,7 +267,9 @@ export class Ssa {
         if (!s || s.loc === 'flags') continue;
         const E = s.e;
         const cheap = E.k === 'const' || E.k === 'addr' || E.k === 'saddr';
-        if (!cheap || us.length < 2 || !us.every((u) => u.r.defs?.length === 1)) continue;
+        const copy = E.k === 'loc' && E.loc !== 'flags';
+        if ((!cheap && !copy) || us.length < 2 || !us.every((u) => u.r.defs?.length === 1)) continue;
+        if (copy && !us.every((u) => this.canMove(id, u.bi, u.si, true)) && !this.stableParam(E as Read)) continue;
         for (const u of new Map(us.map((x) => [x.bi * 1e6 + x.si, x])).values()) this.substitute(u.bi, u.si, id, s.loc, E);
         s.dead = true; folded++; changed = true;
       }
@@ -310,12 +322,72 @@ export class Ssa {
       }
       if (!changed) break;
     }
+    this.flagsToBool();
     // drop dead statements and simplify what is left
     for (const b of this.blocks) {
       b.stmts = b.stmts.filter((s) => !(s.k === 'set' && s.dead)).map((s) => mapStmt(s, (e) => simplify(e)));
     }
+    // register parameters: argument registers read while still holding their entry value
+    let last = -1;
+    const argRegs = this.opts.argRegs ?? [];
+    for (const b of this.blocks) for (const st of b.stmts) for (const e of stmtExprs(st)) for (const r of readsOf(e)) {
+      const i = argRegs.indexOf(r.loc);
+      if (i > last && (r.defs ?? []).some((d) => this.defs[d]!.kind === 'entry')) last = i;
+    }
+    for (const r of this.params) last = Math.max(last, argRegs.indexOf(r));
+    this.params = argRegs.slice(0, last + 1);
+    const retW = this.retW;
     const vars = this.name();
-    return { vars, returnsValue, folded, removed };
+    return { vars, returnsValue, folded, removed, params: this.params, retW };
+  }
+
+  /** a read of an incoming parameter register that is never reassigned: as a C variable it keeps its value */
+  private stableParam(r: Read): boolean {
+    if (!this.params.includes(r.loc)) return false;
+    const ent = this.entryDef.get(r.loc);
+    if (ent === undefined || r.defs?.length !== 1 || r.defs[0] !== ent) return false;
+    for (const b of this.blocks) for (const s of b.stmts) {
+      if (s.k === 'set' && s.dead) continue;
+      for (const e of stmtExprs(s)) for (const q of readsOf(e)) if (q.loc === r.loc && q.defs?.includes(ent) && q.defs.length > 1) return false;
+    }
+    return true;
+  }
+
+  /** flags that could not be folded into their branch become a boolean computed where they are set */
+  private flagsToBool(): void {
+    const uses = this.uses();
+    this.blocks.forEach((b, bi) => b.stmts.forEach((s, si) => {
+      if (s.k !== 'set' || s.dead || s.loc !== 'flags') return;
+      const id = this.defAt[bi]![si]!.find((x) => this.defs[x]!.kind === 'set');
+      if (id === undefined) return;
+      const us = uses.get(id) ?? [];
+      if (!us.length || !us.every((u) => u.r.defs?.length === 1)) return;
+      // every use must be a condition code applied to these flags, all with the same code
+      let cc: string | undefined;
+      let ok = true;
+      for (const u of us) {
+        for (const e of stmtExprs(this.blocks[u.bi]!.stmts[u.si]!)) mapExpr(e, (x) => {
+          if (x.k === 'cc' && x.f.k === 'loc' && x.f.defs?.[0] === id) { if (cc === undefined) cc = x.cc; else if (cc !== x.cc) ok = false; }
+          else if (x.k === 'loc' && x.defs?.[0] === id) { /* checked below */ }
+          return x;
+        });
+      }
+      if (!ok || cc === undefined) return;
+      let bare = false;
+      for (const u of us) for (const e of stmtExprs(this.blocks[u.bi]!.stmts[u.si]!)) {
+        const inCc = new Set<Expr>();
+        mapExpr(e, (x) => { if (x.k === 'cc') inCc.add(x.f); return x; });
+        mapExpr(e, (x) => { if (x.k === 'loc' && x.defs?.[0] === id && ![...inCc].some((f) => f === x || (f.k === 'loc' && f.defs?.[0] === id))) bare = true; return x; });
+      }
+      if (bare) return;
+      const code = cc;
+      b.stmts[si] = { ...s, w: 1, e: simplify({ k: 'cc', cc: code, f: s.e }) };
+      const info = this.defInfo.get(id); if (info) info.w = 1;
+      for (const u of new Map(us.map((x) => [x.bi * 1e6 + x.si, x])).values()) {
+        const st = this.blocks[u.bi]!.stmts;
+        st[u.si] = mapStmt(st[u.si]!, (e) => mapExpr(e, (x) => (x.k === 'cc' && x.f.k === 'loc' && x.f.defs?.[0] === id ? { ...x.f, w: 1 } : x)));
+      }
+    }));
   }
 
   /** out of SSA: def-use webs become variables */
@@ -341,6 +413,13 @@ export class Ssa {
       }
     });
     for (const d of liveDefs) { const r = find(d); const l = webs.get(r); if (l) l.push(d); else webs.set(r, [d]); }
+    // widest read per web: a variable only ever read as 32 bits is a 32 bit variable
+    const readW = new Map<number, number>();
+    for (const b of this.blocks) for (const s of b.stmts) for (const e of stmtExprs(s)) for (const r of readsOf(e)) {
+      if (!r.defs?.length || r.w <= 0) continue;
+      const root = find(r.defs[0]!);
+      readW.set(root, Math.max(readW.get(root) ?? 0, r.w));
+    }
     const vars: SsaResult['vars'] = new Map();
     const webName = new Map<number, string>();
     // order webs by first definition address
@@ -366,6 +445,8 @@ export class Ssa {
       let w = 0;
       for (const id of ids) { const s = this.defStmtAt(id); if (s && s.k === 'set' && s.w > w) w = s.w; }
       const prev = vars.get(name);
+      const rw = readW.get(root);
+      if (rw && kind === 'local') w = Math.min(Math.max(w, 1), rw) || rw;
       vars.set(name, { w: Math.max(w, prev?.w ?? 0), kind, firstAt: firstAt(ids) });
     }
     const nameOf = (ids: number[] | undefined): string | undefined => (ids && ids.length ? webName.get(find(ids[0]!)) : undefined);
@@ -376,7 +457,7 @@ export class Ssa {
           if (x.k !== 'loc') return x;
           const n = nameOf(x.defs) ?? x.loc;
           const v = vars.get(n);
-          if (v && v.w === 0) v.w = x.w;
+          if (v && v.w === 0 && x.w > 0) v.w = x.w;
           return { k: 'var', name: n, w: x.w };
         }));
         if (t.k === 'set') {

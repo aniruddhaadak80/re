@@ -278,15 +278,16 @@ function simplifyNode(e: Expr): Expr {
       if (isC(a) && isC(b)) { const v = fold(e.op, a.v, b.v, w); if (v !== undefined) return C(v, w); }
       // constant on the right for commutative ops
       if (isC(a) && !isC(b) && (e.op === '+' || e.op === '*' || e.op === '&' || e.op === '|' || e.op === '^')) return simplifyNode({ ...e, a: b, b: a });
-      if (isC(b, 0) && (e.op === '+' || e.op === '-' || e.op === '|' || e.op === '^' || e.op === '<<' || e.op === '>>' || e.op === '>>u')) return a;
+      const fits = widthOf(a) <= w;
+      if (isC(b, 0) && fits && (e.op === '+' || e.op === '-' || e.op === '|' || e.op === '^' || e.op === '<<' || e.op === '>>' || e.op === '>>u')) return a;
       if (isC(b, 0) && (e.op === '*' || e.op === '&')) return C(0, w);
-      if (isC(b, 1) && (e.op === '*' || e.op === '/' || e.op === '/u')) return a;
-      if (isC(b, -1) && e.op === '&' && widthOf(a) <= w) return a;
+      if (isC(b, 1) && fits && (e.op === '*' || e.op === '/' || e.op === '/u')) return a;
+      if (isC(b, -1) && e.op === '&' && fits) return a;
       if ((e.op === '^' || e.op === '-') && equal(a, b) && !hasCall(a)) return C(0, w);
       // x + (-k) -> x - k ; x - (-k) -> x + k
       if (isC(b) && b.v < 0 && (e.op === '+' || e.op === '-') && b.v !== -(2 ** 63)) return { ...e, op: e.op === '+' ? '-' : '+', b: C(-b.v, b.w) };
       // (x + k1) + k2
-      if (isC(b) && (e.op === '+' || e.op === '-') && a.k === 'bin' && (a.op === '+' || a.op === '-') && isC(a.b)) {
+      if (isC(b) && (e.op === '+' || e.op === '-') && a.k === 'bin' && (a.op === '+' || a.op === '-') && isC(a.b) && a.w === w) {
         const k = (e.op === '+' ? b.v : -b.v) + (a.op === '+' ? a.b.v : -a.b.v);
         if (Number.isSafeInteger(k)) return simplifyNode({ k: 'bin', op: '+', a: a.a, b: C(k, w), w });
       }
@@ -308,7 +309,7 @@ function simplifyNode(e: Expr): Expr {
         if (v !== undefined) return C(v, e.w);
       }
       if (isBool(a)) return a; // booleans are 0/1 at any width
-      if (a.k === 'cast' && !a.signed && !e.signed && e.w >= a.w) return { ...a, w: e.w };
+      if (a.k === 'cast' && !a.signed && !e.signed && e.w >= a.w && widthOf(a.a) <= a.w) return { ...a, w: e.w };
       if (widthOf(a) === e.w) return a;
       return e;
     }
@@ -317,7 +318,7 @@ function simplifyNode(e: Expr): Expr {
       if (isC(a) && isC(b)) return C(evalCmp(e.op, a.v, b.v, Math.max(a.w, b.w)) ? 1 : 0, 1);
       if (isC(a) && !isC(b)) return simplifyNode({ k: 'cmp', op: SWAP_CMP[e.op], a: b, b: a });
       // (x - y) == 0 -> x == y
-      if (isC(b, 0) && (e.op === '==' || e.op === '!=') && a.k === 'bin' && a.op === '-') return { k: 'cmp', op: e.op, a: a.a, b: a.b };
+      if (isC(b, 0) && (e.op === '==' || e.op === '!=') && a.k === 'bin' && a.op === '-' && widthOf(a.a) === a.w && widthOf(a.b) === a.w) return { k: 'cmp', op: e.op, a: a.a, b: a.b };
       // boolean compared with 0/1
       if (isBool(a) && isC(b, 0)) return e.op === '!=' || e.op === '>u' ? a : e.op === '==' ? negate(a) : e;
       if (isBool(a) && isC(b, 1)) return e.op === '==' ? a : e.op === '!=' ? negate(a) : e;
