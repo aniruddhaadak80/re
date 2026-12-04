@@ -76,6 +76,9 @@ function fullHelp(): string {
     '  revlens tools [--json]           List every MCP tool the server offers',
     '  revlens mcp [--http]             Start the MCP server on stdio, or Streamable HTTP on 127.0.0.1',
     '                                   --port 7337  --host 127.0.0.1  --token T (or REVLENS_MCP_TOKEN)  --allow-remote',
+    '                                   --profile local  advertise 10 tools or fewer, routed to the file by revlens_route',
+    '                                   --max-tools N  --file PATH  (or REVLENS_MCP_PROFILE, REVLENS_MCP_MAX_TOOLS, REVLENS_MCP_FILE)',
+    '  revlens eval <tasks|score|routing|run>  Agent bench: byte-grounded questions on real fixtures, scored for any MCP model',
     '',
     'Setup and external tools',
     ...TOP_LEVEL_COMMANDS.map((c) => `  ${c.usage.replace(/^revlens\s+/, 'revlens ').split('   ')[0]!.padEnd(32)} ${c.summary}`),
@@ -264,8 +267,10 @@ async function main(): Promise<number> {
     case 'mcp': case 'serve-mcp': {
       const { httpOptionsFromArgv, startHttpServer } = await import('@revlens/mcp/http');
       const http = httpOptionsFromArgv(process.argv.slice(2));
+      const { serverOptionsFromArgv } = await import('@revlens/mcp/server');
+      const mcpOptions = serverOptionsFromArgv(process.argv.slice(2));
       if (http) {
-        const h = await startHttpServer(http);
+        const h = await startHttpServer({ ...http, server: mcpOptions });
         console.error(`RevLens MCP listening on ${h.url}${http.token ? ' (bearer token required)' : ''}`);
         const stop = () => { void h.close().then(() => process.exit(0)); };
         process.on('SIGINT', stop);
@@ -274,7 +279,7 @@ async function main(): Promise<number> {
       }
       const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
       const { closeAllSessions, killAllSessions } = await import('@revlens/engine/node');
-      const { server } = (await import('@revlens/mcp/server')).createServer();
+      const { server } = (await import('@revlens/mcp/server')).createServer(mcpOptions);
       // bridge sessions (radare2, gdb, lldb, Frida) end with the server
       let stopping = false;
       const stop = () => {

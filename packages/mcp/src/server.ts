@@ -1,6 +1,6 @@
 // RevLens MCP server factory. Small, focused core tools with compact outputs so agents keep their
 // context window for thinking, plus every RevLens package tool. Every answer cites offsets you can verify.
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { basename } from 'node:path';
 import {
@@ -8,6 +8,9 @@ import {
   type Report, type Claim,
 } from '@revlens/core';
 import { analyzeAllNode as analyzeAll, ALL_ANALYZERS_NODE as ALL_ANALYZERS, PACKAGE_TOOLS, TOOL_EFFECTS, TOOL_GROUPS, packageViews, readInput, type PackageTool, type ToolParam } from '@revlens/engine/node';
+import { LOCAL_BASE_TOOLS, DEFAULT_MAX_TOOLS, clampMaxTools, compactParams, routeTools, serverOptionsFromArgv, type Profile, type ServerOptions } from './router.js';
+
+export * from './router.js';
 
 /** Largest text a single tool answer may carry. Larger answers are cut with a note on how to page. */
 export const MAX_OUTPUT_CHARS = Math.max(4_000, Number(process.env.REVLENS_MCP_MAX_CHARS ?? 60_000));
@@ -101,14 +104,28 @@ export function zodShape(schema: Record<string, ToolParam>): Record<string, z.Zo
 
 export interface ToolInfo { name: string; group: string; description: string; annotations: Annotations }
 
+const FULL_INSTRUCTIONS = 'RevLens reverse engineers local files. Start with analyze_file, follow its "next" hint to the package tools for the format, and check every claim with verify_claim before you report it. revlens_route suggests the best tools for a file and a goal. Tools only read files unless their annotations say otherwise.';
+const LOCAL_INSTRUCTIONS = 'RevLens reverse engineers local files. Only a few tools are listed so small models stay sharp. First call revlens_route with the file path and your goal: it picks the tools that fit this file and adds them to your tool list. If your client does not refresh its tools, call revlens_route again with call and args to run one of them. Cite offsets for every fact and check claims with verify_claim.';
+
+type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
+interface ToolEntry { info: ToolInfo; handle: RegisteredTool; shape: Record<string, z.ZodType>; run: (args: Record<string, unknown>) => Promise<ToolResult> }
+
+/** What createServer returns. advertised() is the tool list a client sees right now. */
+export interface RevLensServer { server: McpServer; tools: ToolInfo[]; profile: Profile; maxTools: number; advertised: () => string[] }
+
 /** Build a RevLens MCP server with every tool, two resources and the agent prompts. Connect it to a transport yourself. */
-export function createServer(): { server: McpServer; tools: ToolInfo[] } {
-  const server = new McpServer({ name: 'revlens', version: REVLENS_VERSION }, { instructions: 'RevLens reverse engineers local files. Start with analyze_file, follow its "next" hint to the package tools for the format, and check every claim with verify_claim before you report it. Tools only read files unless their annotations say otherwise.' });
+export function createServer(options: ServerOptions = serverOptionsFromArgv([], process.env)): RevLensServer {
+  const profile: Profile = options.profile ?? 'full';
+  const maxTools = clampMaxTools(options.maxTools ?? DEFAULT_MAX_TOOLS);
+  const server = new McpServer({ name: 'revlens', version: REVLENS_VERSION }, { instructions: profile === 'local' ? LOCAL_INSTRUCTIONS : FULL_INSTRUCTIONS });
   const tools: ToolInfo[] = [];
+  const registry = new Map<string, ToolEntry>();
   const reg = <S extends z.ZodRawShape>(name: string, description: string, shape: S, cb: (a: z.infer<z.ZodObject<S>>) => Promise<unknown>) => {
     const annotations = CORE_ANNOTATIONS[name] ?? READ_ONLY;
-    server.registerTool(name, { description, inputSchema: shape, annotations }, cb as never);
-    tools.push({ name, group: 'core', description, annotations });
+    const handle = server.registerTool(name, { description, inputSchema: shape, annotations }, cb as never);
+    const info = { name, group: 'core', description, annotations };
+    tools.push(info);
+    registry.set(name, { info, handle, shape: shape as Record<string, z.ZodType>, run: cb as never });
   };
   const P = { path: z.string().describe('Absolute or relative path to a local file') };
 
@@ -216,10 +233,79 @@ export function createServer(): { server: McpServer; tools: ToolInfo[] } {
 
   for (const t of PACKAGE_TOOLS as (PackageTool & { group: string })[]) {
     const annotations = annotationsFor(t.name);
-    server.registerTool(t.name, { description: t.description, inputSchema: zodShape(t.inputSchema), annotations }, (async (input: Record<string, unknown>) => {
+    const shape = zodShape(t.inputSchema);
+    const run = async (input: Record<string, unknown>): Promise<ToolResult> => {
       try { return text(await t.run(input ?? {})); } catch (e) { return fail(e); }
-    }) as never);
-    tools.push({ name: t.name, group: t.group, description: t.description, annotations });
+    };
+    const handle = server.registerTool(t.name, { description: t.description, inputSchema: shape, annotations }, run as never);
+    const info = { name: t.name, group: t.group, description: t.description, annotations };
+    tools.push(info);
+    registry.set(t.name, { info, handle, shape, run });
+  }
+
+  // ---- adaptive router ------------------------------------------------------------------------------------
+  const base = new Set<string>(LOCAL_BASE_TOOLS);
+  const routed = new Set<string>();
+  const catalog = () => tools.filter((t) => t.name !== 'revlens_route').map((t) => ({
+    name: t.name, description: t.description, group: t.group, readOnly: t.annotations.readOnlyHint === true, openWorld: t.annotations.openWorldHint === true,
+  }));
+  /** Read-only and offline: safe to run through the router without the host asking the user first. */
+  const callable = (name: string) => { const a = registry.get(name)?.info.annotations; return !!a && a.readOnlyHint === true && a.openWorldHint !== true; };
+  const advertised = () => [...registry.values()].filter((e) => e.handle.enabled).map((e) => e.info.name);
+  const route = (path: string, goal: string | undefined) => {
+    const { bytes, abs } = readFile(path);
+    const slots = profile === 'local' ? maxTools - base.size : 12;
+    const r = routeTools({ bytes, name: basename(abs), goal, catalog: catalog(), slots, exclude: profile === 'local' ? base : ['revlens_route'] });
+    if (profile === 'local') {
+      const next = new Set(r.routed.map((x) => x.name));
+      // disable first, then enable, so the advertised list never goes over the budget
+      for (const n of routed) if (!next.has(n)) { registry.get(n)?.handle.disable(); routed.delete(n); }
+      for (const n of next) { const e = registry.get(n); if (e && !e.handle.enabled) e.handle.enable(); routed.add(n); }
+    }
+    return { abs, ...r };
+  };
+
+  const routeShape = {
+    path: z.string().optional().describe('The file you are working on. Routing picks tools for its format.'),
+    goal: z.string().max(2000).optional().describe('What you want to find out, in plain words, for example "which password does check_password compare against"'),
+    call: z.string().max(80).optional().describe('Run this read-only tool now and return its answer. Use a name from the routed list.'),
+    args: z.record(z.string(), z.unknown()).optional().describe('Arguments for call. path is filled in from path when missing.'),
+  };
+  const routeDescription = profile === 'local'
+    ? 'Start here. Give the file path and your goal: RevLens picks the tools that fit this file, adds them to your tool list and says how to call them. Add call and args to run one of them right away.'
+    : 'Suggest the best RevLens tools for a file and a goal, out of every tool. Add call and args to run a read-only tool right away.';
+  reg('revlens_route', routeDescription, routeShape, wrap(async ({ path, goal, call, args }) => {
+    let info: ReturnType<typeof route> | undefined;
+    if (path) info = route(path, goal);
+    if (call) {
+      const e = registry.get(call);
+      if (!e || call === 'revlens_route') throw new Error(`unknown tool "${call}". Call revlens_route with path and goal to see the tools for your file.`);
+      if (!callable(call)) throw new Error(`${call} can write files, run programs or reach the network, so it is not run through the router. ${profile === 'local' ? 'Route to it with a goal that names it and call it directly' : 'Call it directly'} so your client can ask you first.`);
+      const input: Record<string, unknown> = { ...(args ?? {}) };
+      if (path && 'path' in e.shape && input.path === undefined) input.path = path;
+      const parsed = z.object(e.shape).safeParse(input);
+      if (!parsed.success) throw new Error(`bad arguments for ${call}: ${parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || '(root)'} ${i.message}`).join('; ')}. Parameters: ${compactParams(z.toJSONSchema(z.object(e.shape)))}`);
+      const out = await e.run(parsed.data as Record<string, unknown>);
+      return { ...out, content: [{ type: 'text' as const, text: `[revlens_route ran ${call}]` }, ...out.content] };
+    }
+    if (!info) return text({ profile, advertised: advertised(), next: 'Call revlens_route with path (and goal) to route tools to your file.' });
+    const list = info.routed.map((x) => {
+      const e = registry.get(x.name) as ToolEntry;
+      return { name: x.name, why: x.why, params: compactParams(z.toJSONSchema(z.object(e.shape))), does: e.info.description.split('. ')[0]!.slice(0, 160), runViaRoute: callable(x.name) };
+    });
+    return text({
+      file: info.abs, format: info.format, kind: info.kind, profile,
+      tools: list,
+      advertised: profile === 'local' ? advertised() : undefined,
+      next: profile === 'local'
+        ? 'These tools are now in your tool list. Call them directly, or call revlens_route with call and args to run one now. Cite offsets and check facts with verify_claim.'
+        : 'Call these tools directly. Cite offsets and check facts with verify_claim.',
+    });
+  }));
+
+  if (profile === 'local') {
+    for (const e of registry.values()) if (!base.has(e.info.name)) e.handle.disable();
+    if (options.file) { try { route(options.file, undefined); } catch { /* a bad start file leaves the base set */ } }
   }
 
   server.registerResource('analyzers', 'revlens://analyzers', { title: 'RevLens analyzers', description: 'Every analyzer across core and the packages, with what it reads.', mimeType: 'application/json' },
@@ -250,10 +336,10 @@ export function createServer(): { server: McpServer; tools: ToolInfo[] } {
     'Describe inputs, outputs, side effects and any strings or imports it uses. Cite addresses for each statement and say where you are unsure.',
   ].join('\n') } }] }));
 
-  return { server, tools };
+  return { server, tools, profile, maxTools, advertised };
 }
 
-/** Tool names and groups without starting a server. */
-export function toolCatalog(): ToolInfo[] { return createServer().tools; }
+/** Tool names and groups without starting a server. Always the full catalog. */
+export function toolCatalog(): ToolInfo[] { return createServer({ profile: 'full' }).tools; }
 
 export { TOOL_GROUPS };

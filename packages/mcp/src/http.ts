@@ -4,7 +4,7 @@
 import { createServer as createHttpServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { createServer } from './server.js';
+import { createServer, type ServerOptions } from './server.js';
 import { closeAllSessions } from '@revlens/engine/node';
 
 export interface HttpOptions {
@@ -28,6 +28,8 @@ export interface HttpOptions {
   maxSessions?: number;
   /** close a session after this many ms without requests. Default 30 minutes. */
   idleMs?: number;
+  /** tool profile for every session (full or local). Default: from REVLENS_MCP_PROFILE, else full. */
+  server?: ServerOptions;
 }
 
 export interface HttpHandle {
@@ -125,7 +127,7 @@ export async function startHttpServer(opts: HttpOptions = {}): Promise<HttpHandl
           onsessioninitialized: (newId) => { sessions.set(newId, { transport, last: Date.now() }); },
         });
         transport.onclose = () => { if (transport.sessionId) sessions.delete(transport.sessionId); };
-        const { server: mcp } = createServer();
+        const { server: mcp } = createServer(opts.server);
         await mcp.connect(transport);
         await transport.handleRequest(req, res, body);
         return;
