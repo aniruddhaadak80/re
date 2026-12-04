@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- MCP tool router for local models. `revlens mcp --profile local` (or `npx @revlens/mcp --profile local`, or `REVLENS_MCP_PROFILE=local`) lists at most 10 tools: a base of `revlens_route`, `analyze_file`, `get_strings`, `verify_claim` and `hexdump`, plus up to five tools picked for the file. `--max-tools N` sets the budget (5 to 40) and `--file PATH` routes at start. Works over stdio and Streamable HTTP.
+- `revlens_route` meta tool, in both profiles. It detects the file's format from its magic bytes (extension as a fallback for formats the core does not know), scores tools against the agent's goal, swaps the routed tools into the advertised list with `tools/list_changed`, and can run any read-only, offline tool directly with `call` and `args` for clients that never refresh their tool list. Tools that write, execute or reach the network are never run through the router.
+- Agent bench, `revlens eval`: 18 byte-grounded questions on real fixtures across ELF (x86-64 and AArch64), PE, Mach-O, .NET, BEAM, Lua, pyc, Java class, DEX, APK, SQLite, PCAP, JavaScript and GGUF, with ground truth derived independently with Python's standard library. `eval run` drives any OpenAI compatible chat endpoint (Ollama, LM Studio, llama.cpp, vLLM) through the MCP server and grades it, `eval score` grades answers from any MCP client, and `eval routing` is a model free reference run. Answers score 1 with a valid evidence offset and 0.5 without. Also available as `@revlens/mcp/eval`.
+
 ### Security
 
 - Bump `cross-spawn` to 7.1.2 (pulled in by the MCP SDK) to fix GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, Windows command and argument injection when spawning batch files. `npm audit --omit=dev` is clean again.

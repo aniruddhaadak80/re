@@ -38,6 +38,7 @@ RevLens answers with evidence you can check: byte offsets, virtual addresses, se
 - **In the browser**, inside a Web Worker. Your file never leaves your machine.
 - **In the terminal**, as `npx revlens`, with 117 commands and JSON, Markdown, HTML, SARIF and CycloneDX output.
 - **In your agent**, as an MCP server with 203 tools, 2 prompts and 2 resources, plus a ready made skill and plugins for Claude Code and Codex.
+- **With local models**, through `--profile local`: ten tools or fewer, picked for the file by the `revlens_route` meta tool, and a reproducible, byte-grounded agent bench (`revlens eval`) that scores any MCP client or model. See [local models and the bench](docs/local-models-and-bench.md).
 
 When you do have Ghidra, radare2, jadx, ILSpy, Frida or gdb installed, RevLens drives them too, and `revlens doctor` tells you what is missing and how to install it.
 
@@ -121,7 +122,7 @@ console.log(verifyClaim(bytes, { kind: 'contains-string', value: 'api.example.co
 
 ## How agents use it
 
-The MCP server tells the agent to start with `analyze_file`, follow its `next` hint to the tools for the format, and check claims with `verify_claim` before reporting them. The [revlens-reverse-engineer skill](.agents/skills/revlens-reverse-engineer/SKILL.md) spells out the full workflow: triage, the right tool family per format, decompiling through bridges when they are installed, citing byte evidence, and verifying before stating facts. Tools that write files, start programs or reach the network say so in their MCP annotations, and anything that runs the target needs an explicit `allowExecution` flag.
+With a small local model, start the server with `--profile local`: the agent sees ten tools or fewer and calls `revlens_route` with the file and its goal to get the right ones ([details](docs/local-models-and-bench.md)). The MCP server tells the agent to start with `analyze_file`, follow its `next` hint to the tools for the format, and check claims with `verify_claim` before reporting them. The [revlens-reverse-engineer skill](.agents/skills/revlens-reverse-engineer/SKILL.md) spells out the full workflow: triage, the right tool family per format, decompiling through bridges when they are installed, citing byte evidence, and verifying before stating facts. Tools that write files, start programs or reach the network say so in their MCP annotations, and anything that runs the target needs an explicit `allowExecution` flag.
 
 Registry and plugin files: [server.json](server.json) for the official MCP registry (`io.github.aniruddhaadak80/revlens`), [.claude-plugin](.claude-plugin) and [.codex-plugin](.codex-plugin).
 

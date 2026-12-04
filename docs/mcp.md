@@ -112,6 +112,14 @@ Any client that takes the common `mcpServers` shape works with the same block:
 
 On Windows, if your client cannot find `npx`, use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "@revlens/mcp"]`.
 
+## Local models: ten tools or fewer
+
+Small local models choke on hundreds of tool schemas. Start the server with `--profile local` (or set `REVLENS_MCP_PROFILE=local`) and it lists at most ten tools: `revlens_route`, `analyze_file`, `get_strings`, `verify_claim`, `hexdump`, plus up to five tools that `revlens_route` picks for the file from its magic bytes and the agent's goal. Routing again swaps the tools and tells the client the list changed, and the router can also run any read-only tool directly for clients that never refresh their list. Change the budget with `--max-tools N` (5 to 40). See [Local models, the tool router and the agent bench](local-models-and-bench.md), which also shows how to score any model or MCP client with `revlens eval`.
+
+```json
+{ "mcpServers": { "revlens": { "command": "npx", "args": ["-y", "@revlens/mcp", "--profile", "local"] } } }
+```
+
 ## The tools
 
 | Tool | What it returns |
@@ -129,6 +137,7 @@ On Windows, if your client cannot find `npx`, use `"command": "cmd"` and `"args"
 | `report_markdown` | The full report as Markdown, ready to paste into an issue or a write up. |
 | `hexdump` | A hex and ASCII view of a byte range, so the agent can look at exact bytes. |
 | `list_analyzers` | The analyzers and what each one does. |
+| `revlens_route` | The best tools for a file and a goal, picked from the file's bytes. In the local profile it also swaps them into the tool list, and it can run a read-only tool directly with `call` and `args`. |
 
 Every file tool takes `path`. `list_findings` adds `minSeverity`, `analyzer` and `limit`; `get_strings` adds `tag`, `contains` and `limit`; `get_imports` adds `contains`; `sbom` adds `format` (`list` or `cyclonedx`); `scan_rules` adds `rules` and `includeStarter`; `diff_files` takes `before` and `after`; `hexdump` takes `offset` and `length` (up to 4096). Results are cached per file until it changes on disk, and files over 256 MB are refused unless you raise `REVLENS_MAX_FILE_MB`.
 

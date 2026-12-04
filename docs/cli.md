@@ -24,7 +24,8 @@ You can also install it once with `npm install -g revlens` and drop the `npx`.
 | `rules <file> --rules <file.yar>` | Runs the starter rule pack plus your rules and prints the matches. |
 | `sbom <file>` | Lists the components found in the file. Use `--cyclonedx` for CycloneDX 1.5 JSON and `--osv` to look up known vulnerabilities. |
 | `sarif <file>` | Writes SARIF 2.1.0 for GitHub code scanning and other SARIF viewers. |
-| `serve-mcp` | Starts the MCP stdio server, the same as `npx @revlens/mcp`. |
+| `serve-mcp` | Starts the MCP stdio server, the same as `npx @revlens/mcp`. Add `--profile local` to list ten tools or fewer, routed to the file. |
+| `eval <tasks\|score\|routing\|run>` | The agent bench: byte-grounded questions on the repository fixtures. `run --model NAME` drives an OpenAI compatible endpoint (Ollama by default) through the MCP server and grades it; `score` grades answers from any client. See [the bench](local-models-and-bench.md). |
 
 ## Output flags
 

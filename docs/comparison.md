@@ -20,6 +20,7 @@ We built it from each project's README and docs as of 2026-11-11. Projects move 
 | What you install | Node, or nothing in the browser | Node plus the engines you pick | Ghidra, Java, the plugin | IDA Pro | radare2 | jadx GUI with the plugin, Python |
 | Main strength | Answers first with nothing installed, evidence and checks | Breadth and deep engines | Free decompiler | Best in class decompiler | Light native engine | Android decompiled Java |
 | Number of MCP tools | 203 | About 200 | A focused set | A focused set | A focused set | A focused set |
+| Small tool lists for local models | `--profile local`: 10 or fewer, routed to the file at run time by `revlens_route` | Tool family allowlists (`REA_MCP_TOOL_FAMILIES`), or an opt-in hot/cold catalog that loads named tools through a discovery tool when the client refreshes its tool list | Not needed | Not needed | Not needed | Not needed |
 
 ## Feature by feature
 

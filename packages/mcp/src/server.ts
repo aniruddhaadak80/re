@@ -125,7 +125,7 @@ export function createServer(options: ServerOptions = serverOptionsFromArgv([], 
     const handle = server.registerTool(name, { description, inputSchema: shape, annotations }, cb as never);
     const info = { name, group: 'core', description, annotations };
     tools.push(info);
-    registry.set(name, { info, handle, shape: shape as Record<string, z.ZodType>, run: cb as never });
+    registry.set(name, { info, handle, shape: shape as unknown as Record<string, z.ZodType>, run: cb as never });
   };
   const P = { path: z.string().describe('Absolute or relative path to a local file') };
 
