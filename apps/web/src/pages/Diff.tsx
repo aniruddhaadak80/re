@@ -2,13 +2,23 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRightLeft, CheckCircle2, Loader2, Minus, Plus, RefreshCw } from 'lucide-react';
 import { diff, type ChangeSet, type Component, type DiffReport, type Finding, type Report, type Section } from '@revlens/core';
 import { DropZone } from '../components/DropZone';
+import { PatchDiffPanel } from '../components/PatchDiffPanel';
 import { Empty, PageHeader } from '../components/ui';
 import { analyzeInWorker, forgetInWorker, newId } from '../lib/engine';
 import { SAMPLES, loadSample } from '../lib/samples';
 import { useRouteSeo } from '../lib/seo';
 import { FORMAT_LABEL, cx, download, formatBytes } from '../lib/util';
 
-interface Slot { name: string; status: 'running' | 'done' | 'error'; report?: Report; error?: string }
+interface Slot { name: string; status: 'running' | 'done' | 'error'; report?: Report; error?: string; bytes?: Uint8Array }
+
+const NATIVE = new Set(['elf', 'pe', 'macho', 'macho-fat']);
+const PATCH_DEMO = ['disasm/patchsrv-v1-x64.elf', 'disasm/patchsrv-v2-x64.elf'] as const;
+
+async function fetchSample(path: string): Promise<Uint8Array> {
+  const r = await fetch(`${import.meta.env.BASE_URL}samples/${path}`);
+  if (!r.ok) throw new Error(`Could not load the sample ${path} (HTTP ${r.status}).`);
+  return new Uint8Array(await r.arrayBuffer());
+}
 
 function SlotCard({ label, slot, onBytes, testId }: { label: string; slot: Slot | null; onBytes: (name: string, b: Uint8Array) => void; testId: string }) {
   return (
@@ -60,9 +70,17 @@ export default function Diff() {
   const [b, setB] = useState<Slot | null>(null);
   const run = (set: (s: Slot | null) => void) => (name: string, bytes: Uint8Array) => {
     const id = newId('d');
-    set({ name, status: 'running' });
-    analyzeInWorker(id, name, bytes).then((report) => set({ name, status: 'done', report })).catch((e: Error) => set({ name, status: 'error', error: e.message })).finally(() => forgetInWorker(id));
+    set({ name, status: 'running', bytes });
+    analyzeInWorker(id, name, bytes).then((report) => set({ name, status: 'done', report, bytes })).catch((e: Error) => set({ name, status: 'error', error: e.message })).finally(() => forgetInWorker(id));
   };
+  const demo = async () => {
+    const [x, y] = await Promise.all(PATCH_DEMO.map(fetchSample));
+    run(setA)('patchsrv-v1-x64.elf', x!);
+    run(setB)('patchsrv-v2-x64.elf', y!);
+  };
+  const native = !!(a?.report && b?.report && a.bytes && b.bytes && NATIVE.has(a.report.file.format) && NATIVE.has(b.report.file.format));
+  const pa = useMemo(() => (a?.bytes ? { name: a.name, bytes: a.bytes } : null), [a?.bytes, a?.name]);
+  const pb = useMemo(() => (b?.bytes ? { name: b.name, bytes: b.bytes } : null), [b?.bytes, b?.name]);
   const d: DiffReport | null = useMemo(() => (a?.report && b?.report ? diff(a.report, b.report) : null), [a, b]);
   const comp = (c: Component) => `${c.name}${c.version ? '@' + c.version : ''}`;
   const sec = (s: Section) => `${s.name} ${s.size} B, entropy ${s.entropy.toFixed(2)}`;
@@ -70,9 +88,12 @@ export default function Diff() {
   return (
     <div>
       <PageHeader eyebrow="Release diff" title="Compare two files">
-        Pick an older and a newer build of the same thing. RevLens analyzes both on your device and shows what was added, removed or changed.
+        Pick an older and a newer build of the same thing. RevLens analyzes both on your device and shows what was added, removed or changed. For two builds of a native program it also runs a security patch diff.
       </PageHeader>
       <div className="container-x space-y-6">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <button type="button" className="chip transition hover:border-accent/60 hover:text-fg" onClick={() => { demo().catch((e: Error) => setA({ name: "patch demo", status: "error", error: e.message })); }} data-testid="patch-demo">Patch diff demo: a parser before and after an overflow fix</button>
+        </div>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <SlotCard label="Before (A)" slot={a} onBytes={run(setA)} testId="diff-a" />
           <SlotCard label="After (B)" slot={b} onBytes={run(setB)} testId="diff-b" />
@@ -84,6 +105,7 @@ export default function Diff() {
               <p className="min-w-0 flex-1 font-medium" data-testid="diff-summary">{d.summary}</p>
               <button type="button" className="btn-ghost btn-sm" onClick={() => download('revlens-diff.json', d)}>Download diff JSON</button>
             </div>
+            {native && pa && pb ? <PatchDiffPanel a={pa} b={pb} /> : null}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <Changes title="Components" set={d.components} fmt={comp} />
               <Changes title="Endpoints" set={d.endpoints} fmt={(x) => (x.length > 180 ? `${x.slice(0, 180)} ...` : x)} />

@@ -10,3 +10,8 @@ export { diff } from './diff.js';
 export { verifyClaim } from './verify.js';
 export { toSARIF, toMarkdown, toHTML, toCycloneDX } from './output/index.js';
 export { lookupOSV } from './osv.js';
+export {
+  rankPatch, functionSignals, lineDiff, sideBySide, pseudoRows, canonCallee, patchDiffToMarkdown, patchDiffToHTML, patchDiffToSARIF,
+  type PatchDiffInput, type PatchDiffReport, type PatchFunctionInput, type PatchFunctionSide, type PatchInsn, type PatchCallSite, type PatchSide,
+  type PatchSignal, type PatchSignalKind, type PatchRow, type RankedFunction, type HardeningCheck, type HardeningChange, type RankOptions, type PatchSeverity,
+} from './patchdiff.js';

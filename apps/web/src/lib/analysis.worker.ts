@@ -3,7 +3,7 @@
 import { scanRules, verifyClaim } from '@revlens/core';
 import type { Claim, Report } from '@revlens/core';
 import { ANALYZER_LIST } from '@revlens/core/internal/analyzers/index.ts';
-import { analyzeAll, initDisasm, PACKAGE_ANALYZERS } from '@revlens/engine';
+import { analyzeAll, initDisasm, patchDiff, PACKAGE_ANALYZERS } from '@revlens/engine';
 import { TOOLS as MANAGED_TOOLS } from '@revlens/managed';
 import { TOOLS as WEB_TOOLS } from '@revlens/webrt';
 import { TOOLS as MOBILE_TOOLS } from '@revlens/mobile';
@@ -14,6 +14,12 @@ import type { WorkerRequest, WorkerResponse } from './protocol';
 interface BrowserTool { name: string; run: (input: any) => Promise<unknown> }
 const TOOLS = new Map<string, BrowserTool>();
 for (const t of [...MANAGED_TOOLS, ...WEB_TOOLS, ...MOBILE_TOOLS, ...DISASM_TOOLS] as unknown as BrowserTool[]) TOOLS.set(t.name, t);
+// security patch diff of two loaded builds (bytes and bytes2), with hardening checks
+TOOLS.set('patch_diff', { name: 'patch_diff', run: (i: Record<string, unknown>) => patchDiff({
+  bytes: i.bytes as Uint8Array, bytes2: i.bytes2 as Uint8Array,
+  nameA: typeof i.nameA === 'string' ? i.nameA.slice(0, 200) : 'old', nameB: typeof i.nameB === 'string' ? i.nameB.slice(0, 200) : 'new',
+  pseudocode: 8, limit: 300,
+}) });
 
 // Capstone needs its wasm bytes in a worker; fetch them once from the bundled asset.
 let disasmReady: Promise<unknown> | null = null;
@@ -131,7 +137,7 @@ function runTool(msg: Extract<WorkerRequest, { type: 'tool' }>): void {
     const tool = TOOLS.get(msg.tool)!;
     const t = performance.now();
     try {
-      if (msg.tool.startsWith('disasm_')) await ensureDisasm();
+      if (msg.tool.startsWith('disasm_') || msg.tool === 'patch_diff') await ensureDisasm();
       const input: Record<string, unknown> = { ...cleanArgs(msg.args), bytes };
       // two file tools (disasm_match_functions, disasm_compare_functions) name the second loaded file
       if (typeof input.secondFileId === 'string') {

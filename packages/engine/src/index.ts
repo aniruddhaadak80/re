@@ -74,3 +74,4 @@ export function packageViews(report: Report): string[] {
 }
 
 export type { Report, Analyzer } from '@revlens/core';
+export { patchDiff, compactPatchDiff, hardeningChecks } from './patch.js';

@@ -9,6 +9,7 @@ import * as bridges from '@revlens/bridges/node';
 import * as extras from '@revlens/extras/node';
 import * as desktop from '@revlens/desktop/node';
 import { analyzeAll, ALL_ANALYZERS, type EngineOptions } from './index.js';
+import { PATCH_TOOLS, PATCH_COMMANDS } from './patchnode.js';
 import type { Analyzer, Report } from '@revlens/core';
 
 export * from './index.js';
@@ -48,6 +49,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
   { id: 'extras', npm: '@revlens/extras', title: 'Extras: demangling, deep PE, ELF, Mach-O, firmware and more', tools: extras.TOOLS as unknown as PackageTool[], commands: extras.CLI_COMMANDS as PackageCommand[] },
   { id: 'desktop', npm: '@revlens/desktop', title: 'Desktop apps, processes and UI trees', tools: desktop.TOOLS as unknown as PackageTool[], commands: desktop.CLI_COMMANDS as PackageCommand[] },
   { id: 'disasm', npm: '@revlens/disasm', title: 'Native code', tools: disasm.TOOLS as unknown as PackageTool[], commands: disasm.CLI_COMMANDS as PackageCommand[] },
+  { id: 'patch', npm: '@revlens/engine', title: 'Security patch diffing', tools: PATCH_TOOLS as unknown as PackageTool[], commands: PATCH_COMMANDS as PackageCommand[] },
   // bridges' own commands (doctor, setup, bridge) are top level CLI commands, see TOP_LEVEL_COMMANDS
   { id: 'bridges', npm: '@revlens/bridges', title: 'External tool bridges', tools: bridges.TOOLS as unknown as PackageTool[], commands: [] },
 ];

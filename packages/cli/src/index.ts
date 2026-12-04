@@ -66,6 +66,8 @@ function fullHelp(): string {
     'Core',
     '  revlens analyze <file...>        Analyze with every analyzer (core and all packages) and print a summary',
     '  revlens diff <old> <new>         Show what changed between two versions',
+    '  revlens patchdiff <old> <new>    Security patch diff: changed functions ranked by security relevance',
+    '                                   --md  --html  --sarif  --json  --top n  --pseudocode n  --fail-on high',
     '  revlens verify <file> <claim>    Check a claim against the bytes',
     '                                   claims: string=TEXT  import=SYMBOL  section=NAME',
     '                                           format=elf  sha256=HEX  at=OFFSET:HEX  uses=NAME[@VER]',

@@ -21,3 +21,4 @@ export { CLI_COMMANDS, type CliCommand } from './cli.js';
 export { disasmAnalyzer } from './analyzer.js';
 import { disasmAnalyzer } from './analyzer.js';
 export const ANALYZERS = [disasmAnalyzer];
+export { disasmPatchDiff, type PatchDiffOptions } from './patchdiff.js';

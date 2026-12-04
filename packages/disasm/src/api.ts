@@ -17,7 +17,7 @@ let fileReader: Reader | undefined;
 /** Register how `path` inputs are read (src/node.ts registers fs.readFile). */
 export function setFileReader(r: Reader): void { fileReader = r; }
 
-async function readPath(path: string): Promise<Uint8Array> {
+export async function readPath(path: string): Promise<Uint8Array> {
   if (fileReader) return fileReader(path);
   const g = globalThis as { process?: { versions?: { node?: string } } };
   if (g.process?.versions?.node) {
