@@ -165,7 +165,8 @@ function exprsOf(s: Stmt): Expr[] {
 function children(x: Expr): Expr[] {
   switch (x.k) {
     case 'load': return [x.addr];
-    case 'bin': case 'cmp': case 'land': case 'lor': case 'flags': return [x.a, x.b];
+    case 'bin': case 'cmp': case 'land': case 'lor': return [x.a, x.b];
+    case 'flags': return [x.a, x.b, ...(x.pre ? [x.pre] : []), ...(x.cf ? [x.cf] : []), ...(x.of ? [x.of] : [])];
     case 'un': case 'cast': case 'lnot': return [x.a];
     case 'tern': return [x.c, x.a, x.b];
     case 'call': return [x.fn, ...x.args];

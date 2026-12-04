@@ -119,6 +119,14 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
       const di = pb.stmts.map((x, i) => ({ x, i })).reverse().find(({ x }) => x.k === 'set' && x.loc === name);
       if (di && di.x.k === 'set' && readCount(lb, name, br) === 0 && defCount(lb, name) === 1) { e = di.x.e; pb.stmts.splice(di.i, 1); }
     }
+    // a variable defined once as "value - bias" (still read by the range check): switch on the value itself
+    if (e.k === 'var' && sw.bias && defCount(lb, e.name) === 1) {
+      const name = e.name;
+      let def: Expr | undefined;
+      for (const b2 of lb) for (const x of b2.stmts) if (x.k === 'set' && x.loc === name) def = x.e;
+      const stable = (d: Expr) => { let ok = true; walkE(d, (x) => { if (x.k === 'var' && defCount(lb, x.name) > 1) ok = false; if (x.k === 'call' || x.k === 'load') ok = false; }); return ok; };
+      if (def && def.k === 'bin' && def.b.k === 'const' && ((def.op === '-' && def.b.v === sw.bias) || (def.op === '+' && def.b.v === -sw.bias)) && stable(def.a)) e = def;
+    }
     if (e.k === 'bin' && e.op === '-' && e.b.k === 'const') { bias = e.b.v; e = e.a; }
     else if (e.k === 'bin' && e.op === '+' && e.b.k === 'const') { bias = -e.b.v; e = e.a; }
     else if (sw.bias) { e = simplify({ k: 'bin', op: '+', a: e, b: { k: 'const', v: sw.bias, w: 8 }, w: 8 }); bias = sw.bias; }
@@ -384,7 +392,8 @@ function exprsOf(s: Stmt): Expr[] {
 function kids(x: Expr): Expr[] {
   switch (x.k) {
     case 'load': return [x.addr];
-    case 'bin': case 'cmp': case 'land': case 'lor': case 'flags': return [x.a, x.b];
+    case 'bin': case 'cmp': case 'land': case 'lor': return [x.a, x.b];
+    case 'flags': return [x.a, x.b, ...(x.pre ? [x.pre] : []), ...(x.cf ? [x.cf] : []), ...(x.of ? [x.of] : [])];
     case 'un': case 'cast': case 'lnot': return [x.a];
     case 'tern': return [x.c, x.a, x.b];
     case 'call': return [x.fn, ...x.args];

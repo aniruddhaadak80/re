@@ -309,8 +309,8 @@ class X64 extends Base {
     this.set(c, ow, e, ins.address);
   }
 
-  private flags(kind: 'cmp' | 'test' | 'res', a: Expr, b: Expr, w: number, at: number): void {
-    this.stmts.push({ k: 'set', loc: 'flags', w, e: { k: 'flags', kind, a, b, w }, at });
+  private flags(kind: 'cmp' | 'test' | 'res', a: Expr, b: Expr, w: number, at: number, cf?: Expr, of?: Expr): void {
+    this.stmts.push({ k: 'set', loc: 'flags', w, e: { k: 'flags', kind, a, b, w, ...(cf ? { cf } : {}), ...(of ? { of } : {}) }, at });
   }
 
   protected insn(ins: Insn, last: boolean, b: BasicBlock): void {
@@ -401,7 +401,9 @@ class X64 extends Base {
           const r: Expr = m === 'adc' ? { k: 'bin', op: '+', a: { k: 'bin', op: '+', a: a0, b: b0, w }, b: cf, w } : { k: 'bin', op: '-', a: { k: 'bin', op: '-', a: a0, b: b0, w }, b: cf, w };
           // through a temporary: the result reads the old flags, the new flags read the result
           this.set('tmp', w, r, at);
-          this.flags('res', this.reg('tmp', w), C(0, w), w, at);
+          // the carry out of a carry chain is not modelled: the flags stay those of the instruction
+          const text = `${ins.mnemonic} ${ins.operands}`.trim();
+          this.stmts.push({ k: 'set', loc: 'flags', w: 8, e: { k: 'flags', kind: 'opaque', a: { k: 'raw', text, w: 8 }, b: C(0), w: 8 }, at });
           this.put(ins, d!, this.reg('tmp', w), w);
           return;
         }
@@ -409,7 +411,7 @@ class X64 extends Base {
         const op: BinOp = m === 'add' ? '+' : m === 'sub' ? '-' : m === 'and' ? '&' : m === 'or' ? '|' : '^';
         const r: Expr = { k: 'bin', op, a, b: bb, w };
         if (m === 'sub') this.flags('cmp', a, bb, w, at);
-        else if (m === 'add') this.flags('res', r, C(0, w), w, at);
+        else if (m === 'add') this.flags('res', r, C(0, w), w, at, { k: 'cmp', op: '<u', a: r, b: a }, { k: 'cmp', op: '<', a: { k: 'bin', op: '&', a: { k: 'bin', op: '^', a: r, b: a, w }, b: { k: 'bin', op: '^', a: r, b: bb, w }, w }, b: C(0, w) });
         else this.flags('test', r, r, w, at);
         this.put(ins, d!, r, w);
         return;
@@ -417,7 +419,9 @@ class X64 extends Base {
       case 'inc': case 'dec': case 'neg': case 'not': {
         const a = this.val(ins, d, w);
         const r: Expr = m === 'inc' ? { k: 'bin', op: '+', a, b: C(1, w), w } : m === 'dec' ? { k: 'bin', op: '-', a, b: C(1, w), w } : { k: 'un', op: m === 'neg' ? '-' : '~', a, w };
-        if (m !== 'not') this.flags('res', r, C(0, w), w, at);
+        // neg overflows only on the most negative value
+        if (m === 'neg') this.flags('res', r, C(0, w), w, at, { k: 'cmp', op: '!=', a, b: C(0, w) }, { k: 'cmp', op: '==', a, b: C(-(2 ** (w * 8 - 1)), w) });
+        else if (m !== 'not') this.flags('res', r, C(0, w), w, at);
         this.put(ins, d!, r, w);
         return;
       }
@@ -430,6 +434,8 @@ class X64 extends Base {
         return;
       }
       case 'imul': {
+        // overflow of a signed multiply (seto, jo) stays the instruction's flags: not expressible in plain C
+        if (ops.length >= 2) { const text = `${ins.mnemonic} ${ins.operands}`.trim(); this.stmts.push({ k: 'set', loc: 'flags', w: 8, e: { k: 'flags', kind: 'opaque', a: { k: 'raw', text, w: 8 }, b: C(0), w: 8 }, at }); }
         if (ops.length === 3) { this.put(ins, d!, { k: 'bin', op: '*', a: this.val(ins, s, w), b: this.val(ins, t, w), w }, w); return; }
         if (ops.length === 2) { this.put(ins, d!, { k: 'bin', op: '*', a: this.val(ins, d, w), b: this.val(ins, s, w), w }, w); return; }
         this.asm(ins); return;

@@ -43,6 +43,10 @@ export type Expr =
     fp?: boolean;
     /** AArch64 ccmp/ccmn: when `pre` is false the flags are the constant `nzcv` instead */
     pre?: Expr; nzcv?: number;
+    /** x86 carry out (CF) as a condition, when the instruction's carry is known (add: unsigned wrap; neg: operand != 0) */
+    cf?: Expr;
+    /** x86 signed overflow (OF) as a condition, when known (add, neg) */
+    of?: Expr;
   }
   /** a condition code applied to flags: eq ne lt le gt ge b be a ae s ns (and anything else raw) */
   | { k: 'cc'; cc: string; f: Expr }
@@ -138,7 +142,7 @@ export function visit(e: Expr, f: (x: Expr) => void): void {
     case 'un': case 'cast': case 'lnot': visit(e.a, f); break;
     case 'tern': visit(e.c, f); visit(e.a, f); visit(e.b, f); break;
     case 'call': visit(e.fn, f); for (const a of e.args) visit(a, f); break;
-    case 'flags': visit(e.a, f); visit(e.b, f); if (e.pre) visit(e.pre, f); break;
+    case 'flags': visit(e.a, f); visit(e.b, f); if (e.pre) visit(e.pre, f); if (e.cf) visit(e.cf, f); if (e.of) visit(e.of, f); break;
     case 'cc': visit(e.f, f); break;
     default: break;
   }
@@ -157,7 +161,7 @@ export function mapExpr(e: Expr, f: (x: Expr) => Expr): Expr {
     case 'lnot': n = { ...e, a: mapExpr(e.a, f) }; break;
     case 'tern': n = { ...e, c: mapExpr(e.c, f), a: mapExpr(e.a, f), b: mapExpr(e.b, f) }; break;
     case 'call': n = { ...e, fn: mapExpr(e.fn, f), args: e.args.map((a) => mapExpr(a, f)) }; break;
-    case 'flags': n = { ...e, a: mapExpr(e.a, f), b: mapExpr(e.b, f), ...(e.pre ? { pre: mapExpr(e.pre, f) } : {}) }; break;
+    case 'flags': n = { ...e, a: mapExpr(e.a, f), b: mapExpr(e.b, f), ...(e.pre ? { pre: mapExpr(e.pre, f) } : {}), ...(e.cf ? { cf: mapExpr(e.cf, f) } : {}), ...(e.of ? { of: mapExpr(e.of, f) } : {}) }; break;
     case 'cc': n = { ...e, f: mapExpr(e.f, f) }; break;
     default: n = { ...e } as Expr;
   }
@@ -217,6 +221,12 @@ export function ccToCond(cc: string, f: Expr): Expr {
   }
   const w = f.w;
   if (f.fp) {
+    // parity after a floating point compare: unordered, one side is NaN
+    if (cc === 'p' || cc === 'np') {
+      const nan = (x: Expr): Expr => ({ k: 'cmp', op: '!=', a: x, b: x });
+      const un: Expr = equal(f.a, f.b) ? nan(f.a) : { k: 'lor', a: nan(f.a), b: nan(f.b) };
+      return cc === 'p' ? un : negate(un);
+    }
     const op = ({ eq: '==', ne: '!=', lt: '<', le: '<=', gt: '>', ge: '>=', b: '<', be: '<=', a: '>', ae: '>=', s: '<', ns: '>=' } as Record<string, CmpOp>)[cc];
     return op ? { k: 'cmp', op, a: f.a, b: f.b } : { k: 'cc', cc, f };
   }
@@ -229,6 +239,14 @@ export function ccToCond(cc: string, f: Expr): Expr {
     return { k: 'cc', cc, f };
   }
   // test a, b (logical: OF = CF = 0) or an arithmetic result compared with zero
+  if (f.of && f.kind === 'res' && (cc === 'o' || cc === 'no')) return simplify(cc === 'o' ? f.of : negate(f.of));
+  if (f.cf && f.kind === 'res') {
+    const r0: Expr = { k: 'cmp', op: '==', a: f.a, b: C(0, w) };
+    if (cc === 'b') return simplify(f.cf);
+    if (cc === 'ae') return simplify(negate(f.cf));
+    if (cc === 'a') return simplify({ k: 'land', a: negate(f.cf), b: negate(r0) });
+    if (cc === 'be') return simplify({ k: 'lor', a: f.cf, b: r0 });
+  }
   const v: Expr = f.kind === 'test' ? (equal(f.a, f.b) ? f.a : simplify({ k: 'bin', op: '&', a: f.a, b: f.b, w })) : f.a;
   const z = C(0, w);
   const exact = f.kind === 'test';
@@ -325,7 +343,8 @@ function simplifyNode(e: Expr): Expr {
     }
     case 'un': {
       if (isC(e.a)) { const v = e.op === '-' ? fold('-', 0, e.a.v, e.w) : norm(~BigInt(e.a.v), e.w); if (v !== undefined) return C(v, e.w); }
-      if (e.a.k === 'un' && e.a.op === e.op) return e.a.a;
+      // ~~x and --x are x only when nothing was truncated on the way: all three at one width
+      if (e.a.k === 'un' && e.a.op === e.op && e.a.w === e.w && widthOf(e.a.a) === e.w) return e.a.a;
       return e;
     }
     case 'cast': {

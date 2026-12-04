@@ -232,7 +232,7 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
     const out: SAst[] = [];
     for (let x: number | undefined = id, g = 0; x !== undefined && g < 8; g++) {
       out.push({ k: 'block', id: x });
-      const n = nodes.get(x)!;
+      const n: SNode = nodes.get(x)!;
       x = n.kind === 'jump' ? n.succ[0] : undefined;
     }
     return out;
@@ -282,7 +282,7 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
         seq(b, lctx, lbody);
         // loop blocks reached only by gotos inside the body: place them at the end of the body
         for (let g = 0; g < 1000; g++) {
-          const rest = rpo.filter((x) => body.has(x) && !emitted.has(x) && !dup(x) && dominates(b, x) && (!loops.has(x) || !openLoops.has(x)));
+          const rest = rpo.filter((x) => body.has(x) && !emitted.has(x) && !dup(x) && dominates(b!, x) && (!loops.has(x) || !openLoops.has(x)));
           if (!rest.length) break;
           const last = lastReal(lbody);
           if (!last || !isJump(last, (id) => { const k = nodes.get(id)?.kind; return k === 'ret' || k === 'stop'; })) lbody.push({ k: 'continue' });
