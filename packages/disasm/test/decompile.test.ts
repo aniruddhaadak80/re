@@ -1,4 +1,4 @@
-// Structured decompiler on real binaries built from samples/disasm/src/hello.c and switch.c
+// Structured decompiler on real binaries built from samples/disasm/src/hello.c, switch.c and decomp.c
 // (clang -O2 and -O0, x86-64 and AArch64). Two kinds of checks:
 //  - facts read from the C source (string arguments, case values, operators, parameter types),
 //    which must hold whatever the exact formatting is;
@@ -30,6 +30,8 @@ const GOLDEN: [string, string[]][] = [
   ['switch-arm64.elf', ['dense_switch', 'biased_switch', 'char_class', 'h_div']],
   ['switch-x64-O0.elf', ['h_div', 'dispatch', 'open_config', 'char_class']],
   ['switch-arm64-O0.elf', ['h_div', 'open_config', 'sum_array']],
+  ['decomp-x64.elf', ['in_box', 'classify_temp', 'point_score', 'count_pairs', 'count_char', 'drain', 'mix', 'main']],
+  ['decomp-arm64.elf', ['in_box', 'classify_temp', 'point_score', 'count_pairs', 'count_char', 'drain', 'mix', 'main']],
 ];
 
 for (const [file, fns] of GOLDEN) {
@@ -43,7 +45,7 @@ for (const [file, fns] of GOLDEN) {
   });
 }
 
-const ALL = ['hello-x64.elf', 'hello-arm64.elf', 'switch-x64.elf', 'switch-arm64.elf', 'switch-x64-O0.elf', 'switch-arm64-O0.elf', 'virt-x64.elf', 'virt-arm64.elf', 'hello-x64.macho', 'hello-arm64.macho', 'hello-x64.exe'];
+const ALL = ['hello-x64.elf', 'hello-arm64.elf', 'switch-x64.elf', 'switch-arm64.elf', 'switch-x64-O0.elf', 'switch-arm64-O0.elf', 'virt-x64.elf', 'virt-arm64.elf', 'hello-x64.macho', 'hello-arm64.macho', 'hello-x64.exe', 'decomp-x64.elf', 'decomp-arm64.elf'];
 
 test('every function of the x86-64 and AArch64 fixtures decompiles to balanced C with no raw flags left', async () => {
   for (const file of ALL) {
@@ -176,4 +178,50 @@ test('exposed as the disasm_decompile tool and the decompile CLI command', async
   (process.stdout as unknown as { write: (s: string) => boolean }).write = (s: string) => { out += s; return true; };
   try { assert.equal(await c!.run([P('hello-x64.elf'), 'check_password', '--evidence']), 0); } finally { (process.stdout as unknown as { write: typeof orig }).write = orig; }
   assert.match(out, /0x[0-9a-f]+\s+v\d+ = strcmp\(a1, "revlens-secret-key"\);/);
+});
+
+// decomp.c (clang -O2 through zig cc): short circuits and ccmp chains, floating point compares,
+// struct fields, nested loops, unknown-width call results
+for (const file of ['decomp-x64.elf', 'decomp-arm64.elf']) {
+  test(`${file}: decomp.c facts`, async () => {
+    const box = await dec(file, 'in_box');
+    assert.match(box.signature!, /^int32_t in_box\(int32_t a1, int32_t a2\)$/);
+    assert.match(box.code, /\(uint32_t\)\(a1 - 0xa\) >= 0xb/, '10 <= x <= 20 as one unsigned range check');
+    assert.match(box.code, /a2 <= 0/);
+    assert.match(box.code, /\(a2 \| a1\) >> 0x1f/, 'x < 0 || y < 0 as the sign of x | y');
+    if (file.includes('arm64')) assert.match(box.code, /a2 <= 0 \|\| /, 'the ccmp chain reads as ||');
+    const t = await dec(file, 'classify_temp');
+    assert.doesNotMatch(t.code, /__cond_|__flags/, 'floating point compares become C comparisons');
+    assert.match(t.code, file.includes('arm64') ? /d0 < 0\.0 \? 0 : d0 > d1 \? 2 : 1/ : /xmm0 > \*\(double \*\)0x[0-9a-f]+/);
+    const ps = await dec(file, 'point_score');
+    assert.match(ps.signature!, /point_score\(uint8_t \*a1\)/);
+    assert.match(ps.code, /= \*\(int64_t \*\)\(a1 \+ 8\);/, 'p->name at offset 8');
+    assert.match(ps.code, /strcmp\(v\d+, "origin"\)/);
+    assert.match(ps.code, /\*\(int32_t \*\)\(a1 \+ 4\)/, 'p->y at offset 4');
+    const cp = await dec(file, 'count_pairs');
+    assert.ok((cp.code.match(/\bwhile \(/g) ?? []).length >= 2, 'nested loops');
+    assert.match(cp.code, /[=!]= a3/);
+    assert.match(cp.code, /if \(a2 < 1\)|if \(a2 <= 0\)/);
+    const cc = await dec(file, 'count_char');
+    assert.match(cc.code, /do \{[\s\S]*\} while \(v\d+ != 0\);/);
+    const dr = await dec(file, 'drain');
+    assert.match(dr.signature!, /^int32_t drain\(int32_t a1\)$/);
+    assert.match(dr.code, /a1 -= 7;/);
+    assert.match(dr.code, /a1 > 7/);
+    const mx = await dec(file, 'mix');
+    assert.match(mx.code, /\(uint32_t\)a2 >> 3 \^ a1 << 5/);
+    assert.match(mx.code, /0x3e8/);
+    assert.match(mx.code, /\| 1;/);
+    const m = await dec(file, 'main');
+    assert.match(m.code, /drain\(a1 \* 0x32\)/, 'a parameter read only inside the callee loop is still an argument');
+    assert.match(m.code, /char \*v\d+;/, 'the result of dup_upper is a char * (passed to puts)');
+    assert.match(m.code, /count_pairs\(&local_[0-9a-f]+, 6, 7\)/);
+    assert.match(m.code, /printf\("%u %d\\n", mix\(a1, 0x4d\)/);
+  });
+}
+
+test('simplify: carry and overflow after add and neg are exact', async () => {
+  const d = await dec('hello-x64.exe', 'sub_140026f10');
+  assert.doesNotMatch(d.code, /__cond_|__flags\(/);
+  assert.match(d.code, /== -0x80000000|== -0x8000000000000000/);
 });

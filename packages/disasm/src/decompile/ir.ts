@@ -108,15 +108,16 @@ export function negate(e: Expr): Expr {
 export function equal(a: Expr, b: Expr): boolean {
   if (a.k !== b.k) return false;
   switch (a.k) {
-    case 'const': return a.v === (b as typeof a).v;
-    case 'loc': { const x = b as typeof a; return a.loc === x.loc && sameDefs(a.defs, x.defs); }
-    case 'var': return a.name === (b as typeof a).name;
+    // widths matter: eax and rax are different values of one register
+    case 'const': return a.v === (b as typeof a).v && widthOf(a) === widthOf(b);
+    case 'loc': { const x = b as typeof a; return a.loc === x.loc && a.w === x.w && sameDefs(a.defs, x.defs); }
+    case 'var': return a.name === (b as typeof a).name && a.w === (b as typeof a).w;
     case 'slot': return a.off === (b as typeof a).off && a.w === (b as typeof a).w;
     case 'saddr': return a.off === (b as typeof a).off;
     case 'addr': return a.a === (b as typeof a).a;
     case 'load': { const x = b as typeof a; return a.w === x.w && equal(a.addr, x.addr); }
-    case 'bin': { const x = b as typeof a; return a.op === x.op && equal(a.a, x.a) && equal(a.b, x.b); }
-    case 'un': { const x = b as typeof a; return a.op === x.op && equal(a.a, x.a); }
+    case 'bin': { const x = b as typeof a; return a.op === x.op && a.w === x.w && equal(a.a, x.a) && equal(a.b, x.b); }
+    case 'un': { const x = b as typeof a; return a.op === x.op && a.w === x.w && equal(a.a, x.a); }
     case 'cast': { const x = b as typeof a; return a.w === x.w && a.signed === x.signed && equal(a.a, x.a); }
     case 'cmp': { const x = b as typeof a; return a.op === x.op && equal(a.a, x.a) && equal(a.b, x.b); }
     case 'lnot': return equal(a.a, (b as typeof a).a);
@@ -324,13 +325,15 @@ function simplifyNode(e: Expr): Expr {
       // constant on the right for commutative ops
       if (isC(a) && !isC(b) && (e.op === '+' || e.op === '*' || e.op === '&' || e.op === '|' || e.op === '^')) return simplifyNode({ ...e, a: b, b: a });
       const fits = widthOf(a) <= w;
-      if (isC(b, 0) && fits && (e.op === '+' || e.op === '-' || e.op === '|' || e.op === '^' || e.op === '<<' || e.op === '>>' || e.op === '>>u')) return a;
+      // the identity keeps the operation's width: a narrower operand was sign extended into it
+      const same = (x: Expr): Expr => (widthOf(x) === w ? x : { k: 'cast', a: x, w, signed: true });
+      if (isC(b, 0) && fits && (e.op === '+' || e.op === '-' || e.op === '|' || e.op === '^' || e.op === '<<' || e.op === '>>' || e.op === '>>u')) return same(a);
       if (isC(b, 0) && (e.op === '*' || e.op === '&')) return C(0, w);
-      if (isC(b, 1) && fits && (e.op === '*' || e.op === '/' || e.op === '/u')) return a;
-      if (isC(b, -1) && e.op === '&' && fits) return a;
+      if (isC(b, 1) && fits && (e.op === '*' || e.op === '/' || e.op === '/u')) return same(a);
+      if (isC(b, -1) && e.op === '&' && fits) return same(a);
       if ((e.op === '^' || e.op === '-') && equal(a, b) && !hasCall(a)) return C(0, w);
       // x + (-k) -> x - k ; x - (-k) -> x + k
-      if (isC(b) && b.v < 0 && (e.op === '+' || e.op === '-') && b.v !== -(2 ** 63)) return { ...e, op: e.op === '+' ? '-' : '+', b: C(-b.v, b.w) };
+      if (isC(b) && b.v < 0 && (e.op === '+' || e.op === '-') && b.v !== -(2 ** (Math.min(b.w, 8) * 8 - 1))) return { ...e, op: e.op === '+' ? '-' : '+', b: C(-b.v, b.w) };
       // (x + k1) + k2
       if (isC(b) && (e.op === '+' || e.op === '-') && a.k === 'bin' && (a.op === '+' || a.op === '-') && isC(a.b) && a.w === w) {
         const k = (e.op === '+' ? b.v : -b.v) + (a.op === '+' ? a.b.v : -a.b.v);
@@ -384,7 +387,7 @@ function simplifyNode(e: Expr): Expr {
     case 'land': case 'lor': return e;
     case 'cc': return ccToCond(e.cc, e.f);
     case 'tern': {
-      if (isC(e.c)) { const x = e.c.v !== 0 ? e.a : e.b; return widthOf(x) <= e.w ? x : { k: 'cast', a: x, w: e.w, signed: true }; }
+      if (isC(e.c)) { const x = e.c.v !== 0 ? e.a : e.b; return widthOf(x) === e.w ? x : { k: 'cast', a: x, w: e.w, signed: true }; }
       if (isC(e.a, 1) && isC(e.b, 0) && isBool(e.c)) return e.c;
       if (isC(e.a, 0) && isC(e.b, 1) && isBool(e.c)) return negate(e.c);
       return e;
