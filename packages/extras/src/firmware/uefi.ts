@@ -9,6 +9,7 @@
 import { View, latin1, guid, toHex, crc32 } from '../util.js';
 import { sha256 } from '@revlens/core';
 import { lzmaDecompress, lzmaHeader, bcjX86Decode } from './lzma.js';
+import { efiDecompressAny, efiCompressHeader } from './tiano.js';
 import type { FwNode, FwTree } from './fwtypes.js';
 import { NodeBudget, hx } from './fwtypes.js';
 
@@ -181,7 +182,13 @@ function fileNode(ctx: Ctx, w: Where, p: number, end: number, depth: number, lar
   else if (type === 1) { /* raw file: no sections */ }
   else sectionNodes(ctx, w, body, p + size, depth, node);
   // a UI section names the file
-  const ui = node.children!.find((c) => c.kind === 'uefi.section.ui');
+  // a UI section names the file, also when it sits inside a compressed or GUID defined encapsulation
+  const findUi = (list: FwNode[], d: number): FwNode | undefined => {
+    for (const c of list) if (c.kind === 'uefi.section.ui') return c;
+    if (d < 4) for (const c of list) if ((c.kind === 'uefi.section.compression' || c.kind === 'uefi.section.guid_defined') && c.children) { const r = findUi(c.children, d + 1); if (r) return r; }
+    return undefined;
+  };
+  const ui = findUi(node.children!, 0);
   if (ui?.detail) node.label = `${typeName} ${ui.detail}`;
   if (!node.children!.length) delete node.children;
   return { node, size };
@@ -227,8 +234,9 @@ function sectionNodes(ctx: Ctx, w: Where, s: number, end: number, depth: number,
       } else if (type === 0x03) { n.children = []; sectionNodes(ctx, w, body, s + size, depth + 1, n); }
       else if (type === 0x01) {
         const ulen = v.u32(body), ctype = v.u8(body + 4);
-        n.detail = `${ctype === 0 ? 'not compressed' : ctype === 1 ? 'EFI standard compression (not expanded)' : `type ${ctype}`}, ${ulen} bytes`;
+        n.detail = `${ctype === 0 ? 'not compressed' : ctype === 1 ? 'EFI standard compression' : `type ${ctype}`}, ${ulen} bytes`;
         if (ctype === 0 && depth < ctx.maxDepth) { n.children = []; sectionNodes(ctx, w, body + 5, s + size, depth + 1, n); }
+        else if (ctype === 1 && depth < ctx.maxDepth) efiSection(ctx, w, s, body + 5, s + size, depth, n, 'efi', ulen);
       } else if (type === 0x02) guided(ctx, w, s, h, size, depth, n);
     } catch (e) { n.detail = `${n.detail ? `${n.detail}; ` : ''}error: ${(e as Error).message}`; n.status = 'bad'; }
     parent.children!.push(n);
@@ -274,6 +282,8 @@ function guided(ctx: Ctx, w: Where, s: number, h: number, size: number, depth: n
     n.status = 'ok';
     n.children = [];
     sectionNodes(ctx, { buf: out, container: w.container ?? s }, 0, out.length, depth + 1, n);
+  } else if (name === 'Tiano compress') {
+    efiSection(ctx, w, s, d, e, depth, n, 'tiano');
   } else if (name === 'CRC32') {
     const want = v.u32(s + h + 20);
     const ok = crc32(b, d, e) === want;
@@ -283,6 +293,20 @@ function guided(ctx: Ctx, w: Where, s: number, h: number, size: number, depth: n
     sectionNodes(ctx, w, d, e, depth + 1, n);
   } else if (!(attrs & 1)) { n.children = []; sectionNodes(ctx, w, d, e, depth + 1, n); }
   else n.detail += ', not expanded';
+}
+
+/** Expands an EFI or Tiano compressed body (8 byte size header + bit stream) and walks its sections. */
+function efiSection(ctx: Ctx, w: Where, s: number, d: number, e: number, depth: number, n: FwNode, prefer: 'efi' | 'tiano', declared?: number): void {
+  const want = efiCompressHeader(w.buf, d).originalSize;
+  if (want > ctx.decompBudget) { n.detail += `, ${want} bytes unpacked would pass the decompression budget`; return; }
+  const { data, variant } = efiDecompressAny(w.buf, prefer, { offset: d, end: e, maxOut: Math.min(ctx.decompBudget, 256 << 20) });
+  ctx.decompBudget -= data.length;
+  const mismatch = declared !== undefined && declared !== data.length;
+  n.detail += `, ${variant === 'efi' ? 'EFI 1.1' : 'Tiano'} format, ${data.length} bytes unpacked${mismatch ? `, section declares ${declared}` : ''}`;
+  n.status = mismatch ? 'bad' : 'ok';
+  n.props = { ...(n.props ?? {}), compression: variant };
+  n.children = [];
+  sectionNodes(ctx, { buf: data, container: w.container ?? s }, 0, data.length, depth + 1, n);
 }
 
 // ---------------- microcode ----------------

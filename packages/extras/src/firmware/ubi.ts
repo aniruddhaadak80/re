@@ -1,7 +1,8 @@
 // UBI images (raw NAND dumps or ubinize output): erase counter and volume identifier headers
 // with their CRCs, the layout volume's volume table, per volume LEB maps, static volume data
-// CRCs, and UBIFS superblock and master nodes inside each dynamic volume. UBI and UBIFS use
-// CRC-32 with an all ones seed and no final inversion.
+// CRCs, and UBIFS superblock and master nodes inside each dynamic volume, plus a UBIFS file
+// listing read from the committed index B+tree (inode, directory entry and data nodes, each
+// CRC checked). UBI and UBIFS use CRC-32 with an all ones seed and no final inversion.
 
 import { ParseError, View, latin1, crc32, toHex } from '../util.js';
 import type { FwNode } from './fwtypes.js';
@@ -19,6 +20,17 @@ export interface UbiVolume {
 export interface Ubifs {
   superblock: { offset: number; crcOk: boolean; minIoSize: number; lebSize: number; lebCount: number; maxLebCount: number; logLebs: number; lptLebs: number; orphLebs: number; journalHeads: number; fanout: number; fmtVersion: number; roCompatVersion: number; compression: string; keyHash: number; uuid: string; flags: number; timeGran: number };
   master?: { offset: number; crcOk: boolean; highestInum: string; commitNumber: string; rootLeb: number; rootOffset: number; totalUsed: string; totalFree: string; indexSize: string };
+  files?: UbifsListing;
+}
+export interface UbifsEntry {
+  path: string; inum: number; type: string; size: number; mode: string; uid: number; gid: number; nlink: number; mtime: string | null;
+  /** file offset of the inode node */
+  offset?: number; crcOk: boolean; target?: string; dataNodes: number; dataBytes: number; compression?: string;
+}
+export interface UbifsListing {
+  entries: UbifsEntry[]; indexNodes: number; leafNodes: number; xattrs: number; badCrcs: number; unreadable: number;
+  /** inodes no directory entry reaches */
+  unlinked: number; truncated: boolean; note: string;
 }
 export interface UbiImage {
   pebSize: number; pebCount: number; vidHeaderOffset: number; dataOffset: number; imageSeq: number; version: number;
@@ -107,12 +119,18 @@ export function parseUbi(b: Uint8Array, opts: { offset?: number; maxPebs?: numbe
 }
 
 function ubifsHeaders(b: Uint8Array, base: number, peb: number, dataOff: number, lebs: UbiVolume['lebs']): Ubifs | undefined {
-  const at = (lnum: number): number | undefined => { const l = lebs.find((x) => x.lnum === lnum); return l ? base + l.peb * peb + dataOff : undefined; };
+  const map = new Map(lebs.map((l) => [l.lnum, base + l.peb * peb + dataOff]));
+  return ubifsRead(b, (lnum) => map.get(lnum), peb - dataOff);
+}
+
+/** Superblock, newest master node and the file listing, given a LEB number to file offset map. */
+function ubifsRead(b: Uint8Array, at: (lnum: number) => number | undefined, lebBytes: number, opts: UbifsListOptions = {}): Ubifs | undefined {
   const s0 = at(0);
   if (s0 === undefined) return undefined;
   const sb = parseUbifsSuperblock(b, s0);
   if (!sb) return undefined;
   const out: Ubifs = { superblock: sb };
+  const peb = lebBytes, dataOff = 0;
   for (const ln of [1, 2]) {
     const m = at(ln);
     if (m === undefined) continue;
@@ -129,7 +147,111 @@ function ubifsHeaders(b: Uint8Array, base: number, peb: number, dataOff: number,
     }
     if (last) { out.master = last; break; }
   }
+  if (out.master && opts.list !== false) out.files = listUbifs(b, at, Math.min(lebBytes, sb.lebSize), out.master.rootLeb, out.master.rootOffset, opts);
   return out;
+}
+
+export interface UbifsListOptions { list?: boolean; maxEntries?: number; maxNodes?: number }
+
+const ITYPES = ['file', 'dir', 'symlink', 'block', 'char', 'fifo', 'socket'];
+const COMPR_NODE = ['none', 'lzo', 'zlib', 'zstd'];
+
+function modeString(m: number): string {
+  const t = (m >> 12) & 0xf;
+  const c = ({ 4: 'd', 10: 'l', 6: 'b', 2: 'c', 1: 'p', 12: 's' } as Record<number, string>)[t] ?? '-';
+  let r = c;
+  for (let i = 8; i >= 0; i--) r += m & (1 << i) ? 'rwx'[(8 - i) % 3] : '-';
+  return r;
+}
+
+/**
+ * Walks the committed UBIFS index B+tree from the master node's root and lists every file.
+ * Journal entries written after the last commit are not replayed (the listing is what the index
+ * says), which matches what mkfs.ubifs output and cleanly unmounted images contain.
+ */
+export function listUbifs(b: Uint8Array, at: (lnum: number) => number | undefined, lebSize: number, rootLeb: number, rootOffs: number, opts: UbifsListOptions = {}): UbifsListing {
+  const v = new View(b, true);
+  const maxNodes = opts.maxNodes ?? 200000, maxEntries = opts.maxEntries ?? 20000;
+  const res: UbifsListing = { entries: [], indexNodes: 0, leafNodes: 0, xattrs: 0, badCrcs: 0, unreadable: 0, unlinked: 0, truncated: false, note: 'committed index only; journal entries after the last commit are not replayed' };
+  type Ino = { offset: number; crcOk: boolean; size: number; mode: number; uid: number; gid: number; nlink: number; mtime: number; data: Uint8Array; compr: number };
+  const inodes = new Map<number, Ino>();
+  const dents = new Map<number, { name: string; inum: number; type: number }[]>();
+  const data = new Map<number, { n: number; bytes: number }>();
+  const seen = new Set<string>();
+  const node = (lnum: number, offs: number): { p: number; len: number; type: number; crcOk: boolean } | null => {
+    const base = at(lnum);
+    if (base === undefined || offs < 0 || offs + 24 > lebSize) return null;
+    const p = base + offs;
+    if (!v.has(p, 24) || v.u32(p) !== UBIFS_MAGIC) return null;
+    const len = v.u32(p + 16);
+    if (len < 24 || offs + len > lebSize || !v.has(p, len)) return null;
+    const crcOk = ubiCrc(b, p + 8, p + len) === v.u32(p + 4);
+    if (!crcOk) res.badCrcs++;
+    return { p, len, type: v.u8(p + 20), crcOk };
+  };
+  const stack: [number, number, number][] = [[rootLeb, rootOffs, 0]];
+  const dec = new TextDecoder();
+  while (stack.length) {
+    const [lnum, offs, depth] = stack.pop()!;
+    const key = `${lnum}:${offs}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (seen.size > maxNodes) { res.truncated = true; break; }
+    const n = node(lnum, offs);
+    if (!n) { res.unreadable++; continue; }
+    const p = n.p;
+    if (n.type === 9) {
+      res.indexNodes++;
+      const cnt = v.u16(p + 24);
+      if (!cnt || depth > 64) { res.unreadable++; continue; }
+      // branch = lnum, offs, len, 8 byte key, then a hash when the file system is authenticated
+      const bsz = Math.floor((n.len - 28) / cnt);
+      if (bsz < 20) { res.unreadable++; continue; }
+      for (let i = cnt - 1; i >= 0; i--) { const q = p + 28 + i * bsz; stack.push([v.u32(q), v.u32(q + 4), depth + 1]); }
+      continue;
+    }
+    res.leafNodes++;
+    const inum = v.u32(p + 24);
+    if (n.type === 0 && v.has(p, 160)) {
+      const dl = Math.min(v.u32(p + 112), n.len - 160, 4096);
+      inodes.set(inum, { offset: p, crcOk: n.crcOk, size: v.u64n(p + 48), mtime: Number(v.u64(p + 72) & 0xffffffffffn), nlink: v.u32(p + 92), uid: v.u32(p + 96), gid: v.u32(p + 100), mode: v.u32(p + 104), data: dl > 0 ? b.subarray(p + 160, p + 160 + dl) : new Uint8Array(0), compr: v.u16(p + 132) });
+    } else if (n.type === 2 && v.has(p, 56)) {
+      const nlen = Math.min(v.u16(p + 50), n.len - 56, 255);
+      const list = dents.get(inum) ?? [];
+      if (list.length < 100000) list.push({ name: dec.decode(b.subarray(p + 56, p + 56 + Math.max(0, nlen))), inum: v.u64n(p + 40), type: v.u8(p + 49) });
+      dents.set(inum, list);
+    } else if (n.type === 1 && v.has(p, 48)) {
+      const d = data.get(inum) ?? { n: 0, bytes: 0 };
+      d.n++; d.bytes += v.u32(p + 40);
+      data.set(inum, d);
+    } else if (n.type === 3) res.xattrs++;
+  }
+  // build paths from the root inode (1)
+  const reached = new Set<number>([1]);
+  const walk: [number, string][] = [[1, '']];
+  while (walk.length) {
+    const [dir, prefix] = walk.shift()!;
+    const kids = (dents.get(dir) ?? []).slice().sort((a, c) => (a.name < c.name ? -1 : a.name > c.name ? 1 : 0));
+    for (const k of kids) {
+      if (res.entries.length >= maxEntries) { res.truncated = true; break; }
+      const name = k.name.replace(/[\/\0]/g, '_');
+      const path = prefix ? `${prefix}/${name}` : name;
+      const ino = inodes.get(k.inum);
+      const d = data.get(k.inum);
+      const e: UbifsEntry = {
+        path, inum: k.inum, type: ITYPES[k.type] ?? String(k.type), size: ino?.size ?? 0, mode: ino ? modeString(ino.mode) : '?', uid: ino?.uid ?? 0, gid: ino?.gid ?? 0, nlink: ino?.nlink ?? 0,
+        mtime: ino && ino.mtime > 0 && ino.mtime < 8.64e12 ? new Date(ino.mtime * 1000).toISOString() : null, offset: ino?.offset, crcOk: ino?.crcOk ?? false, dataNodes: d?.n ?? 0, dataBytes: d?.bytes ?? 0,
+      };
+      if (ino && k.type === 2) e.target = dec.decode(ino.data);
+      if (ino && k.type === 0) e.compression = COMPR_NODE[ino.compr] ?? String(ino.compr);
+      res.entries.push(e);
+      if (k.type === 1 && !reached.has(k.inum)) { reached.add(k.inum); walk.push([k.inum, path]); }
+      reached.add(k.inum);
+    }
+    if (res.truncated) break;
+  }
+  for (const i of inodes.keys()) if (!reached.has(i)) res.unlinked++;
+  return res;
 }
 
 export function parseUbifsSuperblock(b: Uint8Array, p: number): Ubifs['superblock'] | null {
@@ -158,6 +280,7 @@ export function ubiTree(u: UbiImage): FwNode {
         kids.push({ label: 'UBIFS superblock', kind: 'ubifs.superblock', offset: s.offset, detail: `format ${s.fmtVersion}, ${s.compression}, LEB ${s.lebSize} x ${s.lebCount} (max ${s.maxLebCount}), min I/O ${s.minIoSize}, uuid ${s.uuid}`, status: s.crcOk ? 'ok' : 'bad' });
         const m = vol.ubifs.master;
         if (m) kids.push({ label: 'UBIFS master node', kind: 'ubifs.master', offset: m.offset, detail: `commit ${m.commitNumber}, highest inode ${m.highestInum}, index root LEB ${m.rootLeb}:${hx(m.rootOffset)}, used ${m.totalUsed}, free ${m.totalFree}`, status: m.crcOk ? 'ok' : 'bad' });
+        if (vol.ubifs.files) kids.push(filesNode(vol.ubifs.files));
       }
       kids.push(...vol.lebs.slice(0, 64).map((l): FwNode => ({ label: `LEB ${l.lnum} -> PEB ${l.peb}`, kind: 'ubi.leb', offset: l.peb * u.pebSize, size: u.pebSize, detail: l.dataSize !== undefined ? `${l.dataSize} data bytes, CRC ${l.dataCrcOk ? 'ok' : l.dataCrcOk === false ? 'BAD' : 'not checked'}` : undefined, status: l.dataCrcOk === false ? 'bad' : undefined })));
       if (vol.lebs.length > 64) kids.push({ label: `... ${vol.lebs.length - 64} more LEBs`, kind: 'more' });
@@ -169,8 +292,33 @@ export function ubiTree(u: UbiImage): FwNode {
   };
 }
 
-export function ubifsTree(b: Uint8Array): FwNode {
+/** A bare UBIFS image (mkfs.ubifs output, or a volume pulled out of UBI): LEB n sits at n * LEB size. */
+export function parseUbifs(b: Uint8Array, opts: UbifsListOptions = {}): Ubifs {
   const s = parseUbifsSuperblock(b, 0);
   if (!s) throw new ParseError('not a UBIFS image');
-  return { label: 'UBIFS image', kind: 'ubifs', offset: 0, size: b.length, detail: `format ${s.fmtVersion}, ${s.compression}, LEB ${s.lebSize} x ${s.lebCount}, min I/O ${s.minIoSize}, uuid ${s.uuid}`, status: s.crcOk ? 'ok' : 'bad', props: { logLebs: s.logLebs, lptLebs: s.lptLebs, orphLebs: s.orphLebs, fanout: s.fanout, journalHeads: s.journalHeads } };
+  if (s.lebSize < 4096 || s.lebSize > 16 << 20) throw new ParseError('UBIFS LEB size out of range', 36);
+  const lebs = Math.floor(b.length / s.lebSize);
+  return ubifsRead(b, (lnum) => (lnum < lebs ? lnum * s.lebSize : undefined), s.lebSize, opts) ?? { superblock: s };
+}
+
+function filesNode(f: UbifsListing, max = 500): FwNode {
+  const kids: FwNode[] = f.entries.slice(0, max).map((e) => ({
+    label: e.path, kind: `ubifs.${e.type}`, offset: e.offset, size: e.type === 'file' ? e.size : undefined, status: e.crcOk ? undefined : 'bad',
+    detail: `${e.mode} ${e.uid}:${e.gid}${e.target !== undefined ? ` -> ${e.target}` : ''}${e.type === 'file' ? `, ${e.dataNodes} data node(s)` : ''}${e.mtime ? `, ${e.mtime}` : ''}${e.crcOk ? '' : ', inode CRC BAD or missing'}`,
+  }));
+  if (f.entries.length > max) kids.push({ label: `... ${f.entries.length - max} more entries`, kind: 'more' });
+  return {
+    label: 'files', kind: 'ubifs.files', detail: `${f.entries.length} entries from ${f.indexNodes} index and ${f.leafNodes} leaf nodes${f.badCrcs ? `, ${f.badCrcs} bad CRCs` : ''}${f.unreadable ? `, ${f.unreadable} unreadable references` : ''}${f.unlinked ? `, ${f.unlinked} unlinked inodes` : ''}${f.truncated ? ', TRUNCATED' : ''}; ${f.note}`,
+    status: f.badCrcs || f.unreadable ? 'bad' : 'ok', children: kids,
+  };
+}
+
+export function ubifsTree(b: Uint8Array): FwNode {
+  const u = parseUbifs(b);
+  const s = u.superblock;
+  const kids: FwNode[] = [];
+  const m = u.master;
+  if (m) kids.push({ label: 'UBIFS master node', kind: 'ubifs.master', offset: m.offset, detail: `commit ${m.commitNumber}, highest inode ${m.highestInum}, index root LEB ${m.rootLeb}:${hx(m.rootOffset)}, used ${m.totalUsed}, free ${m.totalFree}`, status: m.crcOk ? 'ok' : 'bad' });
+  if (u.files) kids.push(filesNode(u.files));
+  return { label: 'UBIFS image', kind: 'ubifs', offset: 0, size: b.length, detail: `format ${s.fmtVersion}, ${s.compression}, LEB ${s.lebSize} x ${s.lebCount}, min I/O ${s.minIoSize}, uuid ${s.uuid}${u.files ? `, ${u.files.entries.length} entries` : ''}`, status: s.crcOk ? 'ok' : 'bad', props: { logLebs: s.logLebs, lptLebs: s.lptLebs, orphLebs: s.orphLebs, fanout: s.fanout, journalHeads: s.journalHeads }, children: kids.length ? kids : undefined };
 }

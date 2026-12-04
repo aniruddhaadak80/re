@@ -1,6 +1,6 @@
 // Firmware pack: Android boot/vendor_boot/DTBO/vbmeta/OTA, UEFI and NVRAM, Image4, Qualcomm
 // MBN, UBI/UBIFS, LZMA and SHA-384/512, on fixtures made by the real tools (mkbootimg,
-// avbtool, mkdtboimg, protoc, pyimg4, mkfs.ubifs, ubinize) plus real OVMF and linux-firmware
+// avbtool, mkdtboimg, protoc, pyimg4, mkfs.ubifs, ubinize, EDK2 EfiCompress/TianoCompress) plus real OVMF and linux-firmware
 // files when fetched. Every check is also run on a tampered copy to prove it can fail.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { analyze, detectFormat, type AnalyzerContext } from '@revlens/core';
 import {
   firmwarePack, detectFirmwarePack, flattenTree, parseAndroidBoot, parseVendorBoot, parseDtTable, parseVbmeta, parseAvbFooter, parsePayload,
-  uefiTree, parseImg4, parseMbn, parseUbi, parseUbifsSuperblock, lzmaDecompress, bcjX86Decode, sha384, sha512, lzssDecode,
+  uefiTree, parseImg4, parseMbn, parseUbi, parseUbifs, parseUbifsSuperblock, efiDecompress, efiDecompressAny, lzmaDecompress, bcjX86Decode, sha384, sha512, lzssDecode,
   TOOLS, CLI_COMMANDS, ANALYZERS, renderFwTree, scanFirmware, type FwNode,
 } from '../src/node.js';
 import { fx, cached } from './helpers.js';
@@ -263,6 +263,68 @@ test('UBI: PEB size, EC/VID CRCs, volume table, static volume CRC, UBIFS superbl
   assert.ok(t.problems.some((p) => /bad CRCs/.test(p.message)));
 });
 
+test('EFI 1.1 and Tiano decompression match the EDK2 encoders, single and multi block', () => {
+  const sha = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+  const text = '40249b8113711651d9185d528dd25d0bfd1db7b59e4fab6714956c7e7ecd482c';
+  assert.equal(sha(efiDecompress(F('efi-text.efic'), 'efi')), text);
+  assert.equal(sha(efiDecompress(F('tiano-text.tiano'), 'tiano')), text);
+  const mixed = efiDecompress(F('tiano-mixed.tiano'), 'tiano');
+  assert.deepEqual([mixed.length, sha(mixed)], [111240, 'd24bae2be094c00c4d117eafb5e89e75b86610fb625ff03e9b78552231933cb7']);
+  // the wrong variant is rejected, so section type 1 can tell vendor Tiano data from EFI data
+  assert.throws(() => efiDecompress(F('efi-text.efic'), 'tiano'), /EFI decompression/);
+  assert.equal(efiDecompressAny(F('tiano-text.tiano'), 'efi').variant, 'tiano');
+  assert.throws(() => efiDecompress(F('tiano-mixed.tiano').slice(0, 3000), 'tiano'), /truncated/);
+  assert.throws(() => efiDecompress(F('tiano-mixed.tiano'), 'tiano', { maxOut: 4096 }), /cap/);
+  // damaged streams fail with an Error or decode to different bytes, never hang
+  for (const at of [9, 12, 40, 500, 3000]) {
+    try { assert.notEqual(sha(efiDecompress(flip(F('tiano-mixed.tiano'), at), 'tiano')), sha(mixed)); } catch (e) { assert.ok(e instanceof Error); }
+  }
+});
+
+test('UEFI compression sections: EFI, Tiano GUIDed, and Tiano data in a standard section', () => {
+  const t = uefiTree(F('uefi-tiano.fv'));
+  assert.equal(t.files, 3);
+  assert.deepEqual(t.problems, []);
+  const a = find(t.root, (n) => n.label === 'DRIVER RevLensEfiDxe')!;
+  const ca = find(a, (n) => n.kind === 'uefi.section.compression')!;
+  assert.deepEqual([ca.status, ca.props?.compression], ['ok', 'efi']);
+  assert.ok(find(ca, (n) => n.kind === 'uefi.section.raw' && n.size === 544 && n.inner?.container === ca.offset));
+  const b = find(t.root, (n) => n.label === 'DRIVER RevLensTianoDxe')!;
+  assert.match(find(b, (n) => n.kind === 'uefi.section.guid_defined')!.detail!, /Tiano format, 540 bytes unpacked/);
+  const c = find(t.root, (n) => n.label === 'DRIVER RevLensVendorDxe')!;
+  assert.equal(find(c, (n) => n.kind === 'uefi.section.compression')?.props?.compression, 'tiano');
+  // a damaged compressed body is reported on its section instead of aborting the walk
+  const bad = uefiTree(flip(F('uefi-tiano.fv'), (ca.offset as number) + 10));
+  assert.equal(bad.files, 3);
+  assert.ok(find(bad.root, (n) => n.kind === 'uefi.section.compression' && n.status === 'bad'));
+});
+
+test('UBIFS file listing from the index B+tree agrees with the mkfs.ubifs source tree', async () => {
+  const u = parseUbifs(F('rootfs-tree.ubifs'));
+  const f = u.files!;
+  assert.deepEqual([f.badCrcs, f.unreadable, f.unlinked, f.truncated], [0, 0, 0, false]);
+  assert.ok(f.indexNodes > 1, 'multi level index');
+  assert.equal(f.entries.length, 30);
+  const by = new Map(f.entries.map((e) => [e.path, e]));
+  assert.equal(by.get('etc/init.d')?.type, 'dir');
+  for (let i = 1; i <= 20; i++) assert.equal(by.get(`etc/init.d/S${String(i).padStart(2, '0')}-svc`)?.size, 11);
+  const big = by.get('usr/lib/revlens/big.txt')!;
+  assert.deepEqual([big.type, big.size, big.dataNodes, big.dataBytes, big.mode, big.compression], ['file', 16800, 5, 16800, '-rw-r--r--', 'zlib']);
+  assert.equal(big.mtime, '2024-01-02T03:04:05.000Z');
+  assert.deepEqual([by.get('usr/name-link')?.type, by.get('usr/name-link')?.target], ['symlink', '../etc/hostname']);
+  assert.equal(by.get('var/empty')?.type, 'dir');
+  // the same listing through a UBI volume
+  const ubi = parseUbi(F('ubi.img'));
+  assert.deepEqual(ubi.volumes[1]!.ubifs!.files!.entries.map((e) => `${e.path}:${e.type}:${e.size}`), ['bin:dir:224', 'etc:dir:232', 'bin/hello:file:35', 'etc/hostname:file:12']);
+  const tree = (await firmwarePack(F('rootfs-tree.ubifs')))!;
+  assert.ok(find(tree.root, (n) => n.label === 'usr/lib/revlens/big.txt' && n.size === 16800 && n.offset === big.offset));
+  // a flipped byte inside the big file's inode node shows up as a bad CRC
+  const bad = parseUbifs(flip(F('rootfs-tree.ubifs'), (big.offset as number) + 60)).files!;
+  assert.equal(bad.badCrcs, 1);
+  assert.equal(bad.entries.find((e) => e.path === 'usr/lib/revlens/big.txt')?.crcOk, false);
+  assert.equal(parseUbifs(F('rootfs-tree.ubifs'), { maxEntries: 5 }).files!.truncated, true);
+});
+
 test('signature scan finds firmware pack headers at any offset', () => {
   const types = (f: string) => scanFirmware(F(f)).filter((h) => h.confidence !== 'low').map((h) => `${h.offset}:${h.type}`);
   assert.deepEqual(types('boot-v4-avb.img').filter((x) => /avb|android/.test(x)), ['0:android-boot', '20480:avb-vbmeta', '131008:avb-footer']);
@@ -273,7 +335,7 @@ test('signature scan finds firmware pack headers at any offset', () => {
 });
 
 test('hostile input: truncations and byte flips never hang or escape as non Error values', async () => {
-  const files = ['boot-v0.img', 'boot-v4-avb.img', 'vendor_boot-v4.img', 'dtbo.img', 'vbmeta.img', 'ota-payload.bin', 'ota-update.zip', 'uefi-flash.bin', 'nvram-vss.bin', 'krnl.img4', 'manifest.im4m', 'qcom-test.mbn', 'ubi.img'];
+  const files = ['boot-v0.img', 'boot-v4-avb.img', 'vendor_boot-v4.img', 'dtbo.img', 'vbmeta.img', 'ota-payload.bin', 'ota-update.zip', 'uefi-flash.bin', 'nvram-vss.bin', 'krnl.img4', 'manifest.im4m', 'qcom-test.mbn', 'ubi.img', 'rootfs-tree.ubifs', 'uefi-tiano.fv'];
   let seed = 12345;
   const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
   const t0 = Date.now();

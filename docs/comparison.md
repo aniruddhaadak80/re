@@ -8,7 +8,7 @@ order: 13
 
 There are excellent reverse engineering tools for agents already. This page says plainly where RevLens is stronger, where it is weaker, and when you should use something else.
 
-We built it from each project's README and docs as of 2026-11-11. Projects move fast. If something here is out of date, please open a pull request and we will fix it.
+We built it from each project's README and docs as of 2026-11-11. The firmware rows were rechecked against REA's firmware guides on 2026-12-05. Projects move fast. If something here is out of date, please open a pull request and we will fix it.
 
 ## At a glance
 
@@ -51,8 +51,8 @@ We built it from each project's README and docs as of 2026-11-11. Projects move 
 | JavaScript deobfuscation and bundle splitting | Yes | Yes | No | No | No | No |
 | Electron ASAR and security audit | Yes | Yes | No | No | No | No |
 | PCAP, HAR, SQLite | Yes | Yes | No | No | No | No |
-| Firmware containers | Yes, scan and parse; binwalk by bridge | Yes, binwalk and unblob | No | No | Partial | No |
-| Android boot/AVB/OTA, UEFI and NVRAM, Image4, Qualcomm MBN, UBI without installing extractors | Yes, in the browser too, with digest, CRC and signature checks | Offline readers, needs binwalk or unblob for extraction | No | No | No | No |
+| Firmware containers | Yes, scan and parse; binwalk by bridge | Yes, built-in readers plus Binwalk and Unblob on Linux | No | No | Partial | No |
+| Android boot/AVB/OTA, UEFI and NVRAM, Image4, Qualcomm MBN, UBI/UBIFS without installing extractors | Yes, in the browser too, with digest, CRC and signature checks, EFI/Tiano decompression and UBIFS file listing | Built-in offline readers for OTA, vbmeta, MBN, UBI and UEFI/NVRAM; its docs say vbmeta and MBN signatures are not verified, UBIFS contents are not decoded and EFI standard compression is left undecoded | No | No | No | No |
 | Runtime hooking and debugging | Frida, gdb and lldb sessions by bridge, needs consent | Yes | No | Debugger support | Partial | No |
 | Process, installed app and native UI inspection | Yes, Linux, macOS and Windows | Yes | No | No | No | No |
 | Live website capture | Playwright scenarios with assertions, capture compare, WebMCP discovery, opt in | Yes | No | No | No | No |
