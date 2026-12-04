@@ -6,6 +6,7 @@
 import { verifyClaim, type Report } from '@revlens/core';
 import { Ledger, evidenceFor, type EvidenceRef } from '@revlens/extras';
 import { checkFact, isAutoName, type EvidencePack, type Fact } from './pack.js';
+import { categoryOf } from './heuristic.js';
 import type { Answer, RenameSuggestion, Statement } from './answer.js';
 
 export const VERIFICATION_SCHEMA = 'revlens/explain-verification@1';
@@ -13,7 +14,7 @@ export const VERIFICATION_SCHEMA = 'revlens/explain-verification@1';
 export type IssueKind =
   | 'no-citation' | 'unknown-citation' | 'evidence-failed' | 'evidence-unverifiable'
   | 'address-not-in-evidence' | 'string-not-in-file' | 'string-not-cited' | 'name-not-in-evidence' | 'name-not-cited' | 'citation-mismatch'
-  | 'bad-name' | 'bad-address' | 'not-renamable' | 'duplicate-name' | 'bad-signature';
+  | 'capability-not-in-evidence' | 'bad-name' | 'bad-address' | 'not-renamable' | 'duplicate-name' | 'bad-signature';
 
 export interface Issue { kind: IssueKind; severity: 'error' | 'warning'; detail: string }
 export interface CitedEvidence { id: string; ok: boolean | null; reason: string; kind?: string; addr?: string; offset?: number; length?: number; text?: string }
@@ -129,6 +130,32 @@ function checkAnchors(ctx: Ctx, text: string, cited: Set<string>, issues: Issue[
   }
 }
 
+/**
+ * Behaviour words a model likes to add without evidence. A statement that says the code opens a
+ * socket, writes a file, touches the registry, encrypts, spawns a program or injects into another
+ * process needs a cited fact of that kind (an API in that group, or a fact that says so).
+ */
+const CAPABILITY_CLAIMS: { cat: string; label: string; re: RegExp }[] = [
+  { cat: 'net', label: 'network activity', re: /\b(sockets?|network(ing)?|connects? to|download(s|ing)?|upload(s|ing)?|https?\b|internet|c2\b|command[- ]and[- ]control|beacon(s|ing)?|sends? (it|data|them|the \w+) (to|over))/i },
+  { cat: 'file', label: 'file access', re: /\b(writes? (it |data )?(to )?(a |the )?(file|disk)|reads? (from )?(a |the )?file|opens? (a |the )?file|deletes? (a |the )?file|file ?system)\b/i },
+  { cat: 'reg', label: 'registry access', re: /\bregistry\b/i },
+  { cat: 'crypto', label: 'cryptography', re: /\b(encrypt\w*|decrypt\w*|cipher\w*|cryptograph\w*|aes|rsa|rc4)\b/i },
+  { cat: 'proc', label: 'process creation', re: /\b(spawns?|executes? (a |the )?(command|program|shell|binary)|shell commands?|child process(es)?|fork(s|ing)?)\b/i },
+  { cat: 'inject', label: 'process injection', re: /\b(inject\w*|remote thread|another process'?s? memory)\b/i },
+];
+
+function checkCapabilities(ctx: Ctx, text: string, cited: Set<string>, issues: Issue[]): void {
+  const plain = text.replace(/"[^"\n]*"|\u201c[^\u201d\n]*\u201d|`[^`\n]*`/g, ' ');
+  for (const c of CAPABILITY_CLAIMS) {
+    if (!c.re.test(plain)) continue;
+    const backs = (f: Fact) => (f.value !== undefined && categoryOf(f.value)?.id === c.cat) || c.re.test(f.text);
+    if ([...cited].some((id) => { const f = ctx.byId.get(id); return f ? backs(f) : false; })) continue;
+    const any = ctx.pack.facts.filter(backs);
+    if (any.length) issues.push({ kind: 'citation-mismatch', severity: 'warning', detail: `claims ${c.label}; evidence ${any.slice(0, 3).map((f) => f.id).join('/')} shows it but is not cited` });
+    else issues.push({ kind: 'capability-not-in-evidence', severity: 'error', detail: `claims ${c.label}, but no call, import, string or finding in the evidence shows it` });
+  }
+}
+
 function verdictOf(issues: Issue[], ev: CitedEvidence[]): Verdict {
   const okCites = ev.filter((e) => e.ok === true).length;
   if (!okCites) return 'unsupported';
@@ -157,11 +184,12 @@ export function verifyAnswer(bytes: Uint8Array, pack: EvidencePack, answer: Answ
     if (!s.cites.length) issues.push({ kind: 'no-citation', severity: 'error', detail: 'the statement cites no evidence' });
     const evidence = citedEvidence(ctx, s.cites, issues);
     checkAnchors(ctx, s.text, new Set(s.cites), issues, allowNames);
+    checkCapabilities(ctx, s.text, new Set(s.cites), issues);
     return { ...s, verdict: verdictOf(issues, evidence), issues, evidence };
   });
 
   let summary: Verification['summary'];
-  if (answer.summary) { const issues: Issue[] = []; checkAnchors(ctx, answer.summary, new Set(), issues, allowNames); summary = { text: answer.summary, issues: issues.filter((i) => i.kind !== 'citation-mismatch') }; }
+  if (answer.summary) { const issues: Issue[] = []; checkAnchors(ctx, answer.summary, new Set(), issues, allowNames); checkCapabilities(ctx, answer.summary, new Set(), issues); summary = { text: answer.summary, issues: issues.filter((i) => i.kind !== 'citation-mismatch') }; }
 
   // rename targets: the function itself and every called function, with the current name
   const renamable = new Map<string, string>();

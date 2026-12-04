@@ -248,6 +248,7 @@ export function createServer(): { server: McpServer; tools: ToolInfo[] } {
     `Explain the function ${fn} in ${path}.`,
     'Call disasm_pseudocode and disasm_function for it, then disasm_xrefs to see who calls it and what it calls.',
     'Describe inputs, outputs, side effects and any strings or imports it uses. Cite addresses for each statement and say where you are unsure.',
+    'For checked citations, call explain_evidence for the numbered facts, write your explanation citing fact ids like [E3], then pass it to explain_verify: it re-checks every citation against the bytes and flags unsupported claims.',
   ].join('\n') } }] }));
 
   return { server, tools };

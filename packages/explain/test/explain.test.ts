@@ -211,13 +211,18 @@ test('ledger: supported statements become byte-bound claims that re-verify, the 
 });
 
 test('prompt budget: small context windows get a trimmed prompt that still verifies', async () => {
-  const pack = await X.buildFunctionPack(bytesOf(ELF), 'main');
+  const lua = bytesOf(readFileSync(S('lua-x64.elf')));
+  const pack = await X.buildFunctionPack(lua, 'luaV_execute');
   const full = X.buildMessages(pack);
   const small = X.buildMessages(pack, 'what does it print?', { maxChars: 3000 });
   const len = (m: X.ChatMessage[]) => m.reduce((n, x) => n + x.content.length, 0);
+  assert.ok(len(full) > 6000, `full prompt is ${len(full)} chars`);
   assert.ok(len(small) <= 3200, `trimmed prompt is ${len(small)} chars`);
-  assert.ok(len(small) < len(full));
-  assert.match(small[1]!.content, /E1 \[function\] function main/);
+  assert.match(small[1]!.content, /E1 \[function\] function luaV_execute/);
+  assert.match(small[1]!.content, /more facts omitted to fit|trimmed/);
+  // a statement citing a fact that was trimmed from the prompt still verifies: the verifier has the whole pack
+  const last = pack.facts.at(-1)!;
+  assert.equal(X.verifyAnswer(lua, pack, { statements: [{ text: 'Has this fact.', cites: [last.id] }], renames: [], unknowns: [] }).statements[0]!.verdict, 'supported');
   assert.match(small[1]!.content, /what does it print/);
 });
 
@@ -303,6 +308,7 @@ test('tools: explain_function writes names and ledger files; explain_verify chec
   const ver = await tool('explain_verify').run({ path: S('hello-x64.elf'), function: 'check_password', answer: `- Calls strcmp() to compare [${strcmp}].\n- Opens a socket [E1].` }) as { verification: X.Verification };
   assert.equal(ver.verification.statements[0]!.verdict, 'supported');
   assert.notEqual(ver.verification.statements[1]!.verdict, 'supported');
+  assert.ok(ver.verification.statements[1]!.issues.some((i) => i.kind === 'capability-not-in-evidence'));
   assert.ok(ev.messages[1]!.content.includes(strcmp));
 
   const bin = await tool('explain_binary').run({ path: S('hello-x64.exe'), evidenceOnly: true, format: 'text' }) as { text: string; provider: { kind: string } };

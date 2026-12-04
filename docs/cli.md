@@ -25,6 +25,9 @@ You can also install it once with `npm install -g revlens` and drop the `npx`.
 | `sbom <file>` | Lists the components found in the file. Use `--cyclonedx` for CycloneDX 1.5 JSON and `--osv` to look up known vulnerabilities. |
 | `sarif <file>` | Writes SARIF 2.1.0 for GitHub code scanning and other SARIF viewers. |
 | `serve-mcp` | Starts the MCP stdio server, the same as `npx @revlens/mcp`. |
+| `explain <file> [function]` | Explains a function (or the whole file) with a local model (Ollama, LM Studio, any OpenAI-compatible localhost server) or `--evidence-only`. Every statement cites evidence and is verified against the bytes. `--names-out` writes accepted renames for write-back, `--ledger` records the result. See [explain with a local model](local-llm-explain.md). |
+| `explain-verify <file> [function] --answer <text or @file>` | Checks an explanation written by any model against the bytes and flags unsupported claims. |
+| `explain-providers` | Shows which local model servers answer and their models. |
 
 ## Output flags
 

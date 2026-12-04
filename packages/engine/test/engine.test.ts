@@ -52,9 +52,11 @@ test('packages filter limits package analyzers', async () => {
 });
 
 test('registry lists analyzers, tools and commands from every package', () => {
-  // Every @revlens package the engine depends on (except core, and bridges which is Node only) is a PACKAGES entry.
+  // Every @revlens package the engine depends on (except core, bridges which is Node only, and explain which
+  // adds tools but no analyzers) is a PACKAGES entry.
   const pkg = JSON.parse(readFileSync(join(root, 'packages', 'engine', 'package.json'), 'utf8'));
-  const deps = Object.keys(pkg.dependencies ?? {}).filter((d) => d.startsWith('@revlens/') && d !== '@revlens/core' && d !== '@revlens/bridges');
+  const deps = Object.keys(pkg.dependencies ?? {}).filter((d) => d.startsWith('@revlens/') && d !== '@revlens/core' && d !== '@revlens/bridges' && d !== '@revlens/explain');
+  assert.ok(TOOL_GROUPS.some((g) => g.npm === '@revlens/explain' && g.tools.some((t) => t.name === 'explain_verify')));
   assert.deepEqual(PACKAGES.map((p) => p.npm).sort(), deps.sort());
   for (const p of PACKAGES) assert.ok(p.analyzers.length > 0, p.id);
   assert.ok(ALL_ANALYZERS.some((a) => a.package === 'disasm'));
