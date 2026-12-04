@@ -16,7 +16,7 @@ RevLens responde con pruebas que puedes comprobar tú mismo: desplazamientos en 
 
 - **En el navegador**, dentro de un Web Worker. Tu archivo nunca sale de tu equipo.
 - **En la terminal**, como `npx revlens`, con salida en JSON, Markdown, HTML, SARIF y CycloneDX.
-- **En tu agente**, como servidor MCP (203 herramientas MCP, 117 comandos de CLI), con una skill y plugins listos para Claude Code y Codex.
+- **En tu agente**, como servidor MCP (205 herramientas MCP, 119 comandos de CLI), con una skill y plugins listos para Claude Code y Codex.
 
 Si tienes Ghidra, radare2, jadx, ILSpy, Frida o gdb, RevLens también los usa. `revlens doctor` te dice qué falta y cómo instalarlo.
 
