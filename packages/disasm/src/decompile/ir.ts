@@ -1,0 +1,372 @@
+// Expression IR for the decompiler: a small typed tree that both lifters (x86-64, AArch64)
+// produce, the SSA-lite pass rewrites and the C printer renders. Values are integers of a
+// given byte width; constants are stored as signed JS numbers and folded with BigInt.
+
+export type BinOp = '+' | '-' | '*' | '/' | '/u' | '%' | '%u' | '&' | '|' | '^' | '<<' | '>>' | '>>u';
+export type CmpOp = '==' | '!=' | '<' | '<=' | '>' | '>=' | '<u' | '<=u' | '>u' | '>=u';
+
+export interface Read {
+  k: 'loc';
+  /** canonical register name or 'flags' */
+  loc: string;
+  /** width read in bytes */
+  w: number;
+  /** reaching definitions (filled by the SSA-lite pass) */
+  defs?: number[];
+}
+
+export type Expr =
+  | { k: 'const'; v: number; w: number }
+  | Read
+  /** a variable after naming (register web, parameter or stack slot) */
+  | { k: 'var'; name: string; w: number }
+  /** a stack slot value, by offset from the stack pointer at entry */
+  | { k: 'slot'; off: number; w: number }
+  /** the address of a stack slot */
+  | { k: 'saddr'; off: number }
+  /** an address in the image: a string literal, a symbol, or a plain address */
+  | { k: 'addr'; a: number; name?: string; str?: string; func?: boolean }
+  | { k: 'load'; addr: Expr; w: number; signed?: boolean }
+  | { k: 'bin'; op: BinOp; a: Expr; b: Expr; w: number }
+  | { k: 'un'; op: '-' | '~'; a: Expr; w: number }
+  /** zero or sign extension, or truncation, to w bytes */
+  | { k: 'cast'; a: Expr; w: number; signed: boolean }
+  | { k: 'cmp'; op: CmpOp; a: Expr; b: Expr }
+  | { k: 'lnot'; a: Expr }
+  | { k: 'land' | 'lor'; a: Expr; b: Expr }
+  | { k: 'tern'; c: Expr; a: Expr; b: Expr; w: number }
+  | { k: 'call'; fn: Expr; name?: string; args: Expr[]; at: number; w: number; note?: string }
+  /** processor flags as set by a compare (cmp), a bit test (test) or an arithmetic result (res) */
+  | { k: 'flags'; kind: 'cmp' | 'test' | 'res' | 'cmn'; a: Expr; b: Expr; w: number }
+  /** a condition code applied to flags: eq ne lt le gt ge b be a ae s ns (and anything else raw) */
+  | { k: 'cc'; cc: string; f: Expr }
+  | { k: 'raw'; text: string; w: number };
+
+export type Stmt =
+  /** register (or flags) definition; a call's clobbers are listed so the SSA pass can kill them */
+  | { k: 'set'; loc: string; w: number; e: Expr; at: number; clob?: string[]; dead?: boolean }
+  /** write to a stack slot (a local variable) */
+  | { k: 'setv'; off: number; w: number; e: Expr; at: number }
+  | { k: 'store'; addr: Expr; w: number; e: Expr; at: number }
+  /** expression evaluated for its side effects (a call whose result is unused) */
+  | { k: 'expr'; e: Expr; at: number; clob?: string[] }
+  | { k: 'ret'; e?: Expr; at: number }
+  /** conditional branch terminator: taken when c is true */
+  | { k: 'br'; c: Expr; at: number }
+  | { k: 'switch'; e: Expr; at: number }
+  | { k: 'ijmp'; e: Expr; at: number }
+  | { k: 'tail'; e: Expr; at: number }
+  | { k: 'trap'; text: string; at: number }
+  | { k: 'asm'; text: string; at: number; reads?: Read[] };
+
+export const C = (v: number, w = 8): Expr => ({ k: 'const', v, w });
+
+const MASK = (w: number) => (1n << BigInt(w * 8)) - 1n;
+
+/** normalize a BigInt to a signed w byte value, as a JS number when exact */
+function norm(v: bigint, w: number): number | undefined {
+  const m = v & MASK(w);
+  const s = m >= 1n << BigInt(w * 8 - 1) ? m - (1n << BigInt(w * 8)) : m;
+  const n = Number(s);
+  return Number.isSafeInteger(n) ? n : undefined;
+}
+
+export function widthOf(e: Expr): number {
+  switch (e.k) {
+    case 'const': case 'loc': case 'var': case 'slot': case 'load': case 'bin': case 'un': case 'cast': case 'tern': case 'raw': return e.w;
+    case 'call': return e.w || 8;
+    case 'saddr': case 'addr': return 8;
+    case 'cmp': case 'lnot': case 'land': case 'lor': case 'cc': return 1;
+    case 'flags': return e.w;
+  }
+}
+
+export function isBool(e: Expr): boolean { return e.k === 'cmp' || e.k === 'lnot' || e.k === 'land' || e.k === 'lor' || e.k === 'cc'; }
+
+const NEG_CMP: Record<CmpOp, CmpOp> = { '==': '!=', '!=': '==', '<': '>=', '>=': '<', '>': '<=', '<=': '>', '<u': '>=u', '>=u': '<u', '>u': '<=u', '<=u': '>u' };
+const SWAP_CMP: Record<CmpOp, CmpOp> = { '==': '==', '!=': '!=', '<': '>', '>': '<', '<=': '>=', '>=': '<=', '<u': '>u', '>u': '<u', '<=u': '>=u', '>=u': '<=u' };
+
+export function negate(e: Expr): Expr {
+  if (e.k === 'cmp') return { k: 'cmp', op: NEG_CMP[e.op], a: e.a, b: e.b };
+  if (e.k === 'lnot') return e.a;
+  if (e.k === 'land') return { k: 'lor', a: negate(e.a), b: negate(e.b) };
+  if (e.k === 'lor') return { k: 'land', a: negate(e.a), b: negate(e.b) };
+  if (e.k === 'const') return C(e.v === 0 ? 1 : 0, 1);
+  return { k: 'lnot', a: e };
+}
+
+export function equal(a: Expr, b: Expr): boolean {
+  if (a.k !== b.k) return false;
+  switch (a.k) {
+    case 'const': return a.v === (b as typeof a).v;
+    case 'loc': { const x = b as typeof a; return a.loc === x.loc && sameDefs(a.defs, x.defs); }
+    case 'var': return a.name === (b as typeof a).name;
+    case 'slot': return a.off === (b as typeof a).off && a.w === (b as typeof a).w;
+    case 'saddr': return a.off === (b as typeof a).off;
+    case 'addr': return a.a === (b as typeof a).a;
+    case 'load': { const x = b as typeof a; return a.w === x.w && equal(a.addr, x.addr); }
+    case 'bin': { const x = b as typeof a; return a.op === x.op && equal(a.a, x.a) && equal(a.b, x.b); }
+    case 'un': { const x = b as typeof a; return a.op === x.op && equal(a.a, x.a); }
+    case 'cast': { const x = b as typeof a; return a.w === x.w && a.signed === x.signed && equal(a.a, x.a); }
+    case 'cmp': { const x = b as typeof a; return a.op === x.op && equal(a.a, x.a) && equal(a.b, x.b); }
+    case 'lnot': return equal(a.a, (b as typeof a).a);
+    case 'land': case 'lor': { const x = b as typeof a; return equal(a.a, x.a) && equal(a.b, x.b); }
+    case 'raw': return a.text === (b as typeof a).text;
+    default: return false;
+  }
+}
+
+function sameDefs(a?: number[], b?: number[]): boolean {
+  if (!a || !b) return a === b;
+  if (a.length !== b.length) return false;
+  const s = new Set(a);
+  return b.every((x) => s.has(x));
+}
+
+/** visit every node (pre-order) */
+export function visit(e: Expr, f: (x: Expr) => void): void {
+  f(e);
+  switch (e.k) {
+    case 'load': visit(e.addr, f); break;
+    case 'bin': case 'cmp': case 'land': case 'lor': visit(e.a, f); visit(e.b, f); break;
+    case 'un': case 'cast': case 'lnot': visit(e.a, f); break;
+    case 'tern': visit(e.c, f); visit(e.a, f); visit(e.b, f); break;
+    case 'call': visit(e.fn, f); for (const a of e.args) visit(a, f); break;
+    case 'flags': visit(e.a, f); visit(e.b, f); break;
+    case 'cc': visit(e.f, f); break;
+    default: break;
+  }
+}
+
+/** rebuild with children mapped (post-order) */
+export function mapExpr(e: Expr, f: (x: Expr) => Expr): Expr {
+  let n: Expr;
+  switch (e.k) {
+    case 'load': n = { ...e, addr: mapExpr(e.addr, f) }; break;
+    case 'bin': n = { ...e, a: mapExpr(e.a, f), b: mapExpr(e.b, f) }; break;
+    case 'cmp': n = { ...e, a: mapExpr(e.a, f), b: mapExpr(e.b, f) }; break;
+    case 'land': case 'lor': n = { ...e, a: mapExpr(e.a, f), b: mapExpr(e.b, f) }; break;
+    case 'un': n = { ...e, a: mapExpr(e.a, f) }; break;
+    case 'cast': n = { ...e, a: mapExpr(e.a, f) }; break;
+    case 'lnot': n = { ...e, a: mapExpr(e.a, f) }; break;
+    case 'tern': n = { ...e, c: mapExpr(e.c, f), a: mapExpr(e.a, f), b: mapExpr(e.b, f) }; break;
+    case 'call': n = { ...e, fn: mapExpr(e.fn, f), args: e.args.map((a) => mapExpr(a, f)) }; break;
+    case 'flags': n = { ...e, a: mapExpr(e.a, f), b: mapExpr(e.b, f) }; break;
+    case 'cc': n = { ...e, f: mapExpr(e.f, f) }; break;
+    default: n = { ...e } as Expr;
+  }
+  return f(n);
+}
+
+export function size(e: Expr): number { let n = 0; visit(e, () => n++); return n; }
+
+export function hasCall(e: Expr): boolean { let f = false; visit(e, (x) => { if (x.k === 'call') f = true; }); return f; }
+/** reads memory (a load, or a stack slot) */
+export function hasMem(e: Expr): boolean { let f = false; visit(e, (x) => { if (x.k === 'load' || x.k === 'slot' || x.k === 'raw') f = true; }); return f; }
+
+export function readsOf(e: Expr): Read[] { const out: Read[] = []; visit(e, (x) => { if (x.k === 'loc') out.push(x); }); return out; }
+
+export function stmtExprs(s: Stmt): Expr[] {
+  switch (s.k) {
+    case 'set': case 'setv': case 'expr': case 'tail': case 'ijmp': case 'switch': return [s.e];
+    case 'store': return [s.addr, s.e];
+    case 'ret': return s.e ? [s.e] : [];
+    case 'br': return [s.c];
+    case 'asm': return s.reads ?? [];
+    default: return [];
+  }
+}
+
+export function mapStmt(s: Stmt, f: (e: Expr) => Expr): Stmt {
+  switch (s.k) {
+    case 'set': case 'setv': case 'expr': case 'tail': case 'ijmp': case 'switch': return { ...s, e: f(s.e) } as Stmt;
+    case 'store': return { ...s, addr: f(s.addr), e: f(s.e) };
+    case 'ret': return s.e ? { ...s, e: f(s.e) } : s;
+    case 'br': return { ...s, c: f(s.c) };
+    default: return s;
+  }
+}
+
+// ----- condition codes -----
+
+/** turn a condition code over flags into a comparison */
+export function ccToCond(cc: string, f: Expr): Expr {
+  if (f.k !== 'flags') return { k: 'cc', cc, f };
+  const w = f.w;
+  if (f.kind === 'cmp' || f.kind === 'cmn') {
+    const a = f.a;
+    const b = f.kind === 'cmn' ? simplify({ k: 'un', op: '-', a: f.b, w }) : f.b;
+    const op = ({ eq: '==', ne: '!=', lt: '<', le: '<=', gt: '>', ge: '>=', b: '<u', be: '<=u', a: '>u', ae: '>=u' } as Record<string, CmpOp>)[cc];
+    if (op) return simplify({ k: 'cmp', op, a, b });
+    if (cc === 's' || cc === 'ns') return simplify({ k: 'cmp', op: cc === 's' ? '<' : '>=', a: { k: 'bin', op: '-', a, b, w }, b: C(0, w) });
+    return { k: 'cc', cc, f };
+  }
+  // test a, b (logical: OF = CF = 0) or an arithmetic result compared with zero
+  const v: Expr = f.kind === 'test' ? (equal(f.a, f.b) ? f.a : simplify({ k: 'bin', op: '&', a: f.a, b: f.b, w })) : f.a;
+  const z = C(0, w);
+  const exact = f.kind === 'test';
+  switch (cc) {
+    case 'eq': return simplify({ k: 'cmp', op: '==', a: v, b: z });
+    case 'ne': return simplify({ k: 'cmp', op: '!=', a: v, b: z });
+    case 's': return simplify({ k: 'cmp', op: '<', a: v, b: z });
+    case 'ns': return simplify({ k: 'cmp', op: '>=', a: v, b: z });
+    case 'lt': if (exact) return simplify({ k: 'cmp', op: '<', a: v, b: z }); break;
+    case 'ge': if (exact) return simplify({ k: 'cmp', op: '>=', a: v, b: z }); break;
+    case 'le': if (exact) return simplify({ k: 'cmp', op: '<=', a: v, b: z }); break;
+    case 'gt': if (exact) return simplify({ k: 'cmp', op: '>', a: v, b: z }); break;
+    case 'a': if (exact) return simplify({ k: 'cmp', op: '!=', a: v, b: z }); break;
+    case 'be': if (exact) return simplify({ k: 'cmp', op: '==', a: v, b: z }); break;
+    case 'b': if (exact) return C(0, 1); break;
+    case 'ae': if (exact) return C(1, 1); break;
+  }
+  // signed and carry conditions after add/sub style results: approximate with the result's sign
+  const approx = ({ lt: '<', ge: '>=', le: '<=', gt: '>', a: '!=', be: '==' } as Record<string, CmpOp>)[cc];
+  if (approx) return simplify({ k: 'cmp', op: approx, a: v, b: z });
+  return { k: 'cc', cc, f };
+}
+
+// ----- simplification -----
+
+function isC(e: Expr, v?: number): e is { k: 'const'; v: number; w: number } { return e.k === 'const' && (v === undefined || e.v === v); }
+
+function fold(op: BinOp, a: number, b: number, w: number): number | undefined {
+  const A = BigInt(a), B = BigInt(b);
+  const ua = A & MASK(w), ub = B & MASK(w);
+  switch (op) {
+    case '+': return norm(A + B, w);
+    case '-': return norm(A - B, w);
+    case '*': return norm(A * B, w);
+    case '&': return norm(A & B, w);
+    case '|': return norm(A | B, w);
+    case '^': return norm(A ^ B, w);
+    case '<<': return b >= 0 && b < 64 ? norm(A << B, w) : undefined;
+    case '>>': return b >= 0 && b < 64 ? norm(A >> B, w) : undefined;
+    case '>>u': return b >= 0 && b < 64 ? norm(ua >> B, w) : undefined;
+    case '/': return b !== 0 ? norm(A / B, w) : undefined;
+    case '%': return b !== 0 ? norm(A % B, w) : undefined;
+    case '/u': return ub !== 0n ? norm(ua / ub, w) : undefined;
+    case '%u': return ub !== 0n ? norm(ua % ub, w) : undefined;
+  }
+}
+
+export function evalCmp(op: CmpOp, a: number, b: number, w: number): boolean {
+  const ua = BigInt(a) & MASK(w), ub = BigInt(b) & MASK(w);
+  switch (op) {
+    case '==': return ua === ub;
+    case '!=': return ua !== ub;
+    case '<': return a < b;
+    case '<=': return a <= b;
+    case '>': return a > b;
+    case '>=': return a >= b;
+    case '<u': return ua < ub;
+    case '<=u': return ua <= ub;
+    case '>u': return ua > ub;
+    case '>=u': return ua >= ub;
+  }
+}
+
+/** local algebraic simplification; never changes the value (tested with fast-check) */
+export function simplify(e: Expr): Expr {
+  return mapExpr(e, simplifyNode);
+}
+
+function simplifyNode(e: Expr): Expr {
+  switch (e.k) {
+    case 'const': { const v = norm(BigInt(e.v), e.w); return v === undefined || v === e.v ? e : { ...e, v }; }
+    case 'bin': {
+      const { a, b, w } = e;
+      if (isC(a) && isC(b)) { const v = fold(e.op, a.v, b.v, w); if (v !== undefined) return C(v, w); }
+      // constant on the right for commutative ops
+      if (isC(a) && !isC(b) && (e.op === '+' || e.op === '*' || e.op === '&' || e.op === '|' || e.op === '^')) return simplifyNode({ ...e, a: b, b: a });
+      if (isC(b, 0) && (e.op === '+' || e.op === '-' || e.op === '|' || e.op === '^' || e.op === '<<' || e.op === '>>' || e.op === '>>u')) return a;
+      if (isC(b, 0) && (e.op === '*' || e.op === '&')) return C(0, w);
+      if (isC(b, 1) && (e.op === '*' || e.op === '/' || e.op === '/u')) return a;
+      if (isC(b, -1) && e.op === '&' && widthOf(a) <= w) return a;
+      if ((e.op === '^' || e.op === '-') && equal(a, b) && !hasCall(a)) return C(0, w);
+      // x + (-k) -> x - k ; x - (-k) -> x + k
+      if (isC(b) && b.v < 0 && (e.op === '+' || e.op === '-') && b.v !== -(2 ** 63)) return { ...e, op: e.op === '+' ? '-' : '+', b: C(-b.v, b.w) };
+      // (x + k1) + k2
+      if (isC(b) && (e.op === '+' || e.op === '-') && a.k === 'bin' && (a.op === '+' || a.op === '-') && isC(a.b)) {
+        const k = (e.op === '+' ? b.v : -b.v) + (a.op === '+' ? a.b.v : -a.b.v);
+        if (Number.isSafeInteger(k)) return simplifyNode({ k: 'bin', op: '+', a: a.a, b: C(k, w), w });
+      }
+      // &local + k -> &local_(k)
+      if (a.k === 'saddr' && isC(b) && (e.op === '+' || e.op === '-')) return { k: 'saddr', off: a.off + (e.op === '+' ? b.v : -b.v) };
+      // x * 2^n stays a multiply in C; x << n with small n reads better as a multiply in indexing, keep as is
+      return e;
+    }
+    case 'un': {
+      if (isC(e.a)) { const v = e.op === '-' ? fold('-', 0, e.a.v, e.w) : norm(~BigInt(e.a.v), e.w); if (v !== undefined) return C(v, e.w); }
+      if (e.a.k === 'un' && e.a.op === e.op) return e.a.a;
+      return e;
+    }
+    case 'cast': {
+      const a = e.a;
+      if (isC(a)) {
+        const av = norm(BigInt(a.v), a.w);
+        const v = av === undefined ? undefined : e.w <= a.w ? norm(BigInt(av), e.w) : e.signed ? norm(BigInt(av), e.w) : norm(BigInt(av) & MASK(a.w), e.w);
+        if (v !== undefined) return C(v, e.w);
+      }
+      if (isBool(a)) return a; // booleans are 0/1 at any width
+      if (a.k === 'cast' && !a.signed && !e.signed && e.w >= a.w) return { ...a, w: e.w };
+      if (widthOf(a) === e.w) return a;
+      return e;
+    }
+    case 'cmp': {
+      const { a, b } = e;
+      if (isC(a) && isC(b)) return C(evalCmp(e.op, a.v, b.v, Math.max(a.w, b.w)) ? 1 : 0, 1);
+      if (isC(a) && !isC(b)) return simplifyNode({ k: 'cmp', op: SWAP_CMP[e.op], a: b, b: a });
+      // (x - y) == 0 -> x == y
+      if (isC(b, 0) && (e.op === '==' || e.op === '!=') && a.k === 'bin' && a.op === '-') return { k: 'cmp', op: e.op, a: a.a, b: a.b };
+      // boolean compared with 0/1
+      if (isBool(a) && isC(b, 0)) return e.op === '!=' || e.op === '>u' ? a : e.op === '==' ? negate(a) : e;
+      if (isBool(a) && isC(b, 1)) return e.op === '==' ? a : e.op === '!=' ? negate(a) : e;
+      // unsigned x < 1 -> x == 0 ; x >=u 1 -> x != 0
+      if (isC(b, 1) && e.op === '<u') return { k: 'cmp', op: '==', a, b: C(0, b.w) };
+      if (isC(b, 1) && e.op === '>=u') return { k: 'cmp', op: '!=', a, b: C(0, b.w) };
+      if (isC(b, 0) && e.op === '>u') return { k: 'cmp', op: '!=', a, b };
+      if (isC(b, 0) && e.op === '<=u') return { k: 'cmp', op: '==', a, b };
+      return e;
+    }
+    case 'lnot': {
+      if (isBool(e.a)) return negate(e.a);
+      if (isC(e.a)) return C(e.a.v === 0 ? 1 : 0, 1);
+      return e;
+    }
+    case 'land': case 'lor': return e;
+    case 'cc': return ccToCond(e.cc, e.f);
+    case 'tern': {
+      if (isC(e.c)) return e.c.v !== 0 ? e.a : e.b;
+      if (isC(e.a, 1) && isC(e.b, 0) && isBool(e.c)) return e.c;
+      if (isC(e.a, 0) && isC(e.b, 1) && isBool(e.c)) return negate(e.c);
+      return e;
+    }
+    default: return e;
+  }
+}
+
+/** evaluate a closed expression (constants only) for tests; undefined when not closed */
+export function evalExpr(e: Expr, env: (name: string) => number | undefined = () => undefined): number | undefined {
+  switch (e.k) {
+    case 'const': return norm(BigInt(e.v), e.w);
+    case 'var': { const v = env(e.name); return v === undefined ? undefined : norm(BigInt(v), e.w); }
+    case 'bin': { const a = evalExpr(e.a, env), b = evalExpr(e.b, env); return a === undefined || b === undefined ? undefined : fold(e.op, a, b, e.w); }
+    case 'un': { const a = evalExpr(e.a, env); if (a === undefined) return undefined; return e.op === '-' ? fold('-', 0, a, e.w) : norm(~BigInt(a), e.w); }
+    case 'cast': {
+      const a = evalExpr(e.a, env); if (a === undefined) return undefined;
+      const sw = widthOf(e.a);
+      if (e.w <= sw) return norm(BigInt(a), e.w);
+      return e.signed ? norm(BigInt(norm(BigInt(a), sw)!), e.w) : norm(BigInt(a) & MASK(sw), e.w);
+    }
+    case 'cmp': {
+      const a = evalExpr(e.a, env), b = evalExpr(e.b, env); if (a === undefined || b === undefined) return undefined;
+      const w = Math.max(widthOf(e.a), widthOf(e.b));
+      return evalCmp(e.op, a, b, w) ? 1 : 0;
+    }
+    case 'lnot': { const a = evalExpr(e.a, env); return a === undefined ? undefined : a === 0 ? 1 : 0; }
+    case 'land': { const a = evalExpr(e.a, env); if (a === undefined) return undefined; if (!a) return 0; const b = evalExpr(e.b, env); return b === undefined ? undefined : b ? 1 : 0; }
+    case 'lor': { const a = evalExpr(e.a, env); if (a === undefined) return undefined; if (a) return 1; const b = evalExpr(e.b, env); return b === undefined ? undefined : b ? 1 : 0; }
+    case 'tern': { const c = evalExpr(e.c, env); if (c === undefined) return undefined; return evalExpr(c ? e.a : e.b, env); }
+    default: return undefined;
+  }
+}
