@@ -5,7 +5,7 @@
 import { rankPatch, pseudoRows, sha256, type HardeningCheck, type PatchDiffInput, type PatchDiffReport, type PatchFunctionInput, type PatchFunctionSide, type PatchInsn } from '@revlens/core';
 import type { AnalyzedFunction, Insn } from './types.js';
 import type { Program } from './analysis/program.js';
-import { fingerprintAll, matchFunctions, type FingerprintSet } from './analysis/match.js';
+import { fingerprintAll, matchFunctions, similarity, type FingerprintSet, type FunctionMatch } from './analysis/match.js';
 import { liftFunction } from './analysis/lift.js';
 import { describeVal } from './flowapi.js';
 import { openProgram, readPath, type BinaryInput } from './api.js';
@@ -94,6 +94,38 @@ function side(p: Program, af: AnalyzedFunction): PatchFunctionSide {
   };
 }
 
+/**
+ * Pair the functions the matcher left over when they sit alone in the same gap between two matched
+ * neighbors on both sides (same count in the gap, paired in address order). Patched functions often
+ * change too much for the fuzzy phase, and this is where they end up in a stripped build.
+ */
+function gapPairs(A: FingerprintSet, B: FingerprintSet, matches: FunctionMatch[]): FunctionMatch[] {
+  const ma = new Map(matches.map((m) => [m.a, m.b]));
+  const usedB = new Set(matches.map((m) => m.b));
+  const sa = [...A.fps.keys()].sort((x, y) => x - y), sb = [...B.fps.keys()].sort((x, y) => x - y);
+  const out: FunctionMatch[] = [];
+  let i = 0;
+  while (i < sa.length) {
+    if (ma.has(sa[i]!)) { i++; continue; }
+    let j = i;
+    while (j < sa.length && !ma.has(sa[j]!)) j++;
+    const prev = i > 0 ? ma.get(sa[i - 1]!) : undefined, next = j < sa.length ? ma.get(sa[j]!) : undefined;
+    if (prev !== undefined && next !== undefined && prev < next) {
+      const ga = sa.slice(i, j);
+      const gb = sb.filter((x) => x > prev && x < next);
+      if (ga.length === gb.length && ga.length <= 8 && gb.every((x) => !usedB.has(x))) {
+        ga.forEach((x, k) => {
+          const fa = A.fps.get(x)!, fb = B.fps.get(gb[k]!)!;
+          const sim = similarity(fa, fb);
+          if (sim >= 0.3) out.push({ a: x, b: gb[k]!, confidence: Math.round(Math.min(0.6, sim) * 100) / 100, method: 'neighbor', similarity: sim });
+        });
+      }
+    }
+    i = j;
+  }
+  return out;
+}
+
 function imports(p: Program): string[] { return [...new Set(p.img.imports.map((i) => i.name).filter(Boolean))].slice(0, 20000); }
 
 /**
@@ -115,6 +147,8 @@ export async function disasmPatchDiff(input: PatchDiffOptions): Promise<PatchDif
   const B: FingerprintSet = fingerprintAll(b, budgetMs * 0.3);
   const left = Math.max(1000, budgetMs * 0.75 - (Date.now() - t0));
   const matches = matchFunctions(A, B, { useNames: input.useNames ?? true, budgetMs: left });
+  const gap = gapPairs(A, B, matches);
+  if (gap.length) { matches.push(...gap); notes.push(`${gap.length} function pair${gap.length === 1 ? '' : 's'} matched by position between matched neighbors (method neighbor, low confidence)`); }
   const changed = matches.filter((m) => A.fps.get(m.a)!.exact !== B.fps.get(m.b)!.exact);
   // detail work goes first to pairs that touch copy, allocation or check routines, then small ones
   const touch = (m: typeof matches[number]) => [...A.fps.get(m.a)!.imports, ...B.fps.get(m.b)!.imports].some((n) => SINKISH.test(n) || /abort|exit|assert|stack_chk|fail|cookie/i.test(n));

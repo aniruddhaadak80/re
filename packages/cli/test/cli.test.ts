@@ -1,7 +1,7 @@
 // Runs the revlens CLI as a process on real fixtures.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { mkdtempSync, readFileSync } from 'node:fs';
@@ -53,4 +53,22 @@ test('setup writes a project Cursor config, doctor and bridge list run at the to
   assert.ok(JSON.parse(run('doctor', '--json')));
   assert.match(run('bridge', 'list'), /r2_functions/);
   assert.match(run('--help'), /revlens doctor/);
+});
+
+test('patchdiff ranks the fixed functions, writes SARIF and Markdown, and gates CI with --fail-on', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'revlens-pd-'));
+  const a = S('disasm/patchsrv-v1-x64.elf'), b = S('disasm/patchsrv-v2-x64.elf');
+  const out = run('patchdiff', a, b);
+  assert.match(out, /look first at/);
+  assert.match(out, /parse_record/);
+  assert.match(out, /bounds-check-before-copy/);
+  assert.match(out, /hardening improved\s+RELRO: none -> full/);
+  run('patchdiff', a, b, '--sarif', '--out', join(dir, 'p.sarif'));
+  const sarif = JSON.parse(readFileSync(join(dir, 'p.sarif'), 'utf8'));
+  assert.equal(sarif.version, '2.1.0');
+  assert.ok(sarif.runs[0].results.length >= 4);
+  assert.match(run('patchdiff', a, b, '--md'), /# RevLens patch diff: patchsrv-v1-x64.elf -> patchsrv-v2-x64.elf/);
+  const gate = spawnSync(process.execPath, ['--import', import.meta.resolve('tsx'), join(root, 'packages/cli/src/index.ts'), 'patchdiff', a, b, '--fail-on', 'high'], { cwd: root, encoding: 'utf8', timeout: 90_000 });
+  assert.equal(gate.status, 2);
+  assert.match(run('--help'), /revlens patchdiff <old> <new>/);
 });

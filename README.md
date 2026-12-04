@@ -48,7 +48,7 @@ RevLens is inspired by [REA, Reverse Engineer Anything](https://github.com/morlu
 | Area | Formats | What you get | Package |
 | --- | --- | --- | --- |
 | Triage, any file | ELF, PE, Mach-O, WASM, ZIP, JAR, APK, CRX, XPI, VSIX, npm tgz, ASAR, JS bundles, source maps | format, hashes (MD5, SHA, TLSH, CTPH), sections and entropy, imports with imphash, hardening, packers, strings, secrets, endpoints, ATT&CK capabilities, yara-lite rules, SBOM, OSV lookups, diffs, claim checks | `@revlens/core` |
-| Native code | ELF, PE, Mach-O on x86, x86-64, AArch64, ARM, Thumb, Go pclntab | functions, control flow graphs, xrefs, call graph, call paths, byte and instruction search, readable pseudo code with `switch`, value flow to call arguments, jump tables, pointer tables and C++ vtable slots, function matching and diffs across builds | `@revlens/disasm` |
+| Native code | ELF, PE, Mach-O on x86, x86-64, AArch64, ARM, Thumb, Go pclntab | functions, control flow graphs, xrefs, call graph, call paths, byte and instruction search, readable pseudo code with `switch`, value flow to call arguments, jump tables, pointer tables and C++ vtable slots, function matching and diffs across builds, security patch diffing that ranks changed functions by security relevance with side by side diffs and SARIF | `@revlens/disasm` |
 | Android, Java, iOS | APK, DEX, JAR, class, IPA, IL2CPP metadata | manifest, signatures v1 to v3.1, smali matching baksmali, javap output, cross references, native libraries and JNI with RegisterNatives tables, IPA plist and entitlements, app frameworks, Android and iOS app graphs, member diffs between versions | `@revlens/mobile` |
 | Managed runtimes | .NET, Python pyc and PyInstaller, Lua and LuaJIT, BEAM, EVM | metadata and CIL, dis output for 3.7 to 3.13, PyInstaller extraction, luac listings, BEAM chunks, EVM selectors and proxies, P/Invoke to native export maps, .NET member diffs | `@revlens/managed` |
 | JavaScript and Electron | JS, bundles, source maps, ASAR, live pages, Node processes | beautify, deobfuscate, split bundles, endpoints, source recovery, Electron security audit, Playwright capture, scripted scenarios with assertions, capture compare with pixel diffs, WebMCP discovery, CDP targets, Node inspector | `@revlens/webrt` |
@@ -93,6 +93,7 @@ npx revlens pyinstaller ./tool.exe list
 npx revlens electron-audit ./app.asar
 npx revlens pcap-summary ./capture.pcap
 npx revlens sqlite-query ./app.db "SELECT * FROM users LIMIT 5"
+npx revlens patchdiff ./old.so ./new.so --md      # which changed function is the security fix
 npx revlens verify ./app.elf string=api.example.com
 npx revlens sarif ./dist/app.js --out revlens.sarif
 npx revlens bridge ghidra_decompile ./app.elf --functions main

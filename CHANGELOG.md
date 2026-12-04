@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Security patch diffing ("Patch Tuesday" mode).** `revlens patchdiff old new` pairs the functions of two builds of an ELF, PE or Mach-O (x86, x86-64, AArch64, ARM) with the function matcher, keeps the ones whose normalized code changed and ranks them by security relevance: new bounds checks before `memcpy`-like calls, changed allocation sizes and copy lengths (from the value tracker, or the instructions before the call), new error returns and abort paths, dangerous calls removed or added, fortified `_chk` calls and stack canaries, plus binary hardening changes from checksec and dangerous import changes. Each signal carries evidence addresses on both sides. Output as a terminal summary, the full `revlens/patchdiff@1` JSON, Markdown, self contained HTML (strict CSP, every value escaped) or SARIF 2.1.0 (`patchdiff/<signal>` rules, function logical locations and byte offsets), with `--fail-on` for CI. The top functions get side by side disassembly and pseudo code diffs.
+  - `@revlens/core`: the architecture neutral ranker `rankPatch`, `functionSignals`, `lineDiff`, `sideBySide`, and `patchDiffToMarkdown`, `patchDiffToHTML`, `patchDiffToSARIF`.
+  - `@revlens/disasm`: `disasmPatchDiff`, the producer that pairs and diffs functions.
+  - `@revlens/engine`: `patchDiff` (with hardening checks) and `compactPatchDiff`; new MCP tool `patch_diff` (compact JSON for agents by default, or `markdown`, `html`, `sarif`, `full`).
+  - Web app: the Diff page runs a security patch diff for two native builds in the worker, with a ranked list, signals, side by side disassembly and pseudo code, and JSON, Markdown, HTML and SARIF downloads, plus a one click demo.
+  - Fixtures: `samples/disasm/src/patchsrv.c` built in a vulnerable and a fixed version for x86-64 and AArch64 Linux, x86-64 Windows and AArch64 macOS with `zig cc`, with golden expectations in `samples/disasm/patch-reference.json`. See [docs/patch-diff.md](docs/patch-diff.md).
+
 ### Security
 
 - Bump `cross-spawn` to 7.1.2 (pulled in by the MCP SDK) to fix GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, Windows command and argument injection when spawning batch files. `npm audit --omit=dev` is clean again.

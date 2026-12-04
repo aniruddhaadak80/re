@@ -1,0 +1,127 @@
+{
+  "source": "src/patchsrv.c",
+  "files": {
+    "patchsrv-v1-x64.elf": {
+      "sha256": "20d06962cfd1a6988147996d0563d62495c9ea12b94dadacf43229a32ac277f9",
+      "size": 8784,
+      "symbols": {
+        "alloc_table": "0x1001960",
+        "banner": "0x1001990",
+        "checksum": "0x1001830",
+        "dup_name": "0x1001930",
+        "format_greeting": "0x1001970",
+        "main": "0x10019b0",
+        "parse_record": "0x10018e0"
+      }
+    },
+    "patchsrv-v2-x64.elf": {
+      "sha256": "5c21f785b4bd5f61b3034af78fc71abebc3dcb9fb2a86efafc1e5d03d32405b8",
+      "size": 9864,
+      "symbols": {
+        "alloc_table": "0x1001ad0",
+        "banner": "0x1001bc0",
+        "checksum": "0x1001970",
+        "dup_name": "0x1001a90",
+        "format_greeting": "0x1001af0",
+        "main": "0x1001be0",
+        "parse_record": "0x1001a20"
+      }
+    },
+    "patchsrv-v1-arm64.elf": {
+      "sha256": "cf60fdf1f14a8d725f906950e4c0b09845f41e1c59b37628efe166cb886f402a",
+      "size": 9320,
+      "symbols": {
+        "alloc_table": "0x10108c0",
+        "banner": "0x10108d8",
+        "checksum": "0x1010810",
+        "dup_name": "0x1010898",
+        "format_greeting": "0x10108c8",
+        "main": "0x10108e4",
+        "parse_record": "0x1010844"
+      }
+    },
+    "patchsrv-v2-arm64.elf": {
+      "sha256": "6cceba4bc4b8f775fc951c96547e8251a8bfbf492312d495c1a83014230f417c",
+      "size": 10560,
+      "symbols": {
+        "alloc_table": "0x1010a98",
+        "banner": "0x1010b6c",
+        "checksum": "0x10109b0",
+        "dup_name": "0x1010a54",
+        "format_greeting": "0x1010ab8",
+        "main": "0x1010b78",
+        "parse_record": "0x10109e4"
+      }
+    },
+    "patchsrv-v1-x64.exe": {
+      "sha256": "1490ce10bea3e56e665fdd76a1ba6acdf12bf95336ba4ea6c3b4b7286c72ed85",
+      "size": 220672,
+      "symbols": {}
+    },
+    "patchsrv-v2-x64.exe": {
+      "sha256": "5f8757d47ba866f4d695ab8eceb57796d6cb038595308e26e2fecdab016b58d6",
+      "size": 220672,
+      "symbols": {}
+    },
+    "patchsrv-v1-arm64.macho": {
+      "sha256": "7c35cb68d842f3c53115f8bd32c5448893fac53109c4a3054788aaf4733b9b64",
+      "size": 50680,
+      "symbols": {
+        "alloc_table": "0x100001684",
+        "banner": "0x1000016b4",
+        "checksum": "0x1000015d8",
+        "dup_name": "0x10000165c",
+        "format_greeting": "0x10000168c",
+        "main": "0x1000016c0",
+        "parse_record": "0x10000160c"
+      }
+    },
+    "patchsrv-v2-arm64.macho": {
+      "sha256": "9ef84b2fc5278757dd0992a67a96d0979afb2ce85bee98d7f8d5e66b61d4264a",
+      "size": 50856,
+      "symbols": {
+        "alloc_table": "0x1000016bc",
+        "banner": "0x100001708",
+        "checksum": "0x1000015d8",
+        "dup_name": "0x100001678",
+        "format_greeting": "0x1000016dc",
+        "main": "0x100001714",
+        "parse_record": "0x10000160c"
+      }
+    }
+  },
+  "expected": {
+    "ranked": [
+      "parse_record",
+      "dup_name",
+      "alloc_table",
+      "format_greeting"
+    ],
+    "signals": {
+      "parse_record": [
+        "bounds-check-before-copy"
+      ],
+      "dup_name": [
+        "dangerous-call-removed"
+      ],
+      "alloc_table": [
+        "new-compare"
+      ],
+      "format_greeting": [
+        "dangerous-call-removed"
+      ]
+    },
+    "likelyFix": [
+      "parse_record",
+      "dup_name"
+    ],
+    "unchanged": [
+      "checksum",
+      "banner"
+    ],
+    "dangerousImportsRemoved": [
+      "sprintf",
+      "strcpy"
+    ]
+  }
+}
