@@ -5,7 +5,20 @@
 import type { AnalyzedFunction, Arch, BasicBlock, Edge, Insn } from '../types.js';
 import type { Program } from '../analysis/program.js';
 import { canon, callClobbered, writes } from '../analysis/regs.js';
-import { parseImm, splitOperands } from '../util.js';
+import { parseImm as parseImm0, splitOperands } from '../util.js';
+
+/** immediates as signed 64 bit values: "0xfffffffffffffffc" is -4, not 1.8e19 */
+function parseImm(op: string | undefined): number | undefined {
+  if (!op) return undefined;
+  const t = op.trim().replace(/^#/, '');
+  const m = /^(-)?0x([0-9a-f]{14,16})$/i.exec(t);
+  if (m) {
+    const v = BigInt.asIntN(64, BigInt('0x' + m[2]));
+    const n = Number(m[1] ? -v : v);
+    return Number.isSafeInteger(n) ? n : undefined;
+  }
+  return parseImm0(op);
+}
 import { C, simplify, type CmpOp, type Expr, type Read, type Stmt, type BinOp } from './ir.js';
 import { protoOf, typeWidth } from './protos.js';
 

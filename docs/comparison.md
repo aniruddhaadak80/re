@@ -31,7 +31,7 @@ We built it from each project's README and docs as of 2026-11-11. The firmware r
 | Works with nothing native installed | Yes | Partial | No | No | No | No |
 | ELF, PE, Mach-O headers, imports, hardening | Yes | Yes | Yes | Yes | Yes | No |
 | Built in disassembler, CFG, xrefs, call graph | Yes (x86, x86-64, ARM, AArch64) | Through engines | Yes | Yes | Yes | No |
-| Decompiled C | Light pseudo code built in, Ghidra and r2ghidra by bridge | Yes, through engines | Yes | Yes, Hex-Rays | Yes, with plugins | No |
+| Decompiled C | Structured C built in for x86-64 and AArch64 (integer code, basic types), light pseudo code for x86 and ARM32, Ghidra and r2ghidra by bridge | Yes, through engines | Yes | Yes, Hex-Rays | Yes, with plugins | No |
 | Rename and annotate a database | Write-back of names, signatures, comments, labels and types to Ghidra, IDA and radare2 | Partial | Yes | Yes | Yes | Yes |
 | Go function names on stripped binaries | Yes | Yes | Yes | Yes | Partial | No |
 | Demangling C++, Rust, MSVC | Yes | Yes | Yes | Yes | Yes | No |
@@ -64,7 +64,7 @@ We built it from each project's README and docs as of 2026-11-11. The firmware r
 
 ## Where RevLens is weaker
 
-- **Decompiler quality.** The built in pseudo code shows `switch`, loops and stack variables but does not recover types. For serious native work you want Ghidra or IDA, either directly or through the RevLens bridges.
+- **Decompiler quality.** The built in decompiler gives structured C for x86-64 and AArch64 (loops, `switch`, `&&`/`||`, calling conventions, basic types) with no install, but it does not recover structs, floating point or magic constant division, and x86 and ARM32 only get the light lift. For serious native work you want Ghidra or IDA, either directly or through the RevLens bridges.
 - **Interactive databases.** RevLens writes names, signatures, comments, labels and types back into Ghidra, IDA and radare2 projects, but it does not keep its own interactive database. GhidraMCP, ida-pro-mcp and r2mcp work inside a live one.
 - **Breadth of live capture.** REA covers more runtime and desktop capture scenarios, process recordings and agent environments. RevLens covers Frida, gdb and lldb sessions, adb, Playwright scenarios, process snapshots and accessibility trees, but does not replay UI actions or drive a full desktop.
 - **Maturity.** REA and the engine MCP servers have more users and more years behind them.
