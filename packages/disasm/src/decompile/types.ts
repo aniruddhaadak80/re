@@ -2,7 +2,7 @@
 // from dereferences, char * from string literals and known library prototypes, and copies
 // carry types both ways. Deliberately small: it never invents struct layouts.
 import { protoOf, isPointerType, isStringType } from './protos.js';
-import type { Expr, Stmt } from './ir.js';
+import { isBool, type Expr, type Stmt } from './ir.js';
 
 export interface VType {
   /** integer width in bytes when not a pointer */
@@ -10,6 +10,8 @@ export interface VType {
   /** pointer: 'char' for strings, 'byte' for raw byte offsets, or the element width */
   ptr?: 'char' | 'byte' | number | 'void';
   unsigned?: boolean;
+  /** only ever holds the result of a comparison */
+  bool?: boolean;
 }
 
 export function intName(w: number, unsigned = false): string {
@@ -19,6 +21,7 @@ export function intName(w: number, unsigned = false): string {
 
 export function typeName(t: VType | undefined): string {
   if (!t) return 'int64_t';
+  if (t.bool) return 'bool';
   if (t.ptr === 'char') return 'char *';
   if (t.ptr === 'byte') return 'uint8_t *';
   if (t.ptr === 'void') return 'void *';
@@ -26,7 +29,7 @@ export function typeName(t: VType | undefined): string {
   return intName(t.w, t.unsigned);
 }
 
-interface Evidence { str: number; derefW: Set<number>; offsets: boolean; ptrHint: boolean; arith?: boolean }
+interface Evidence { str: number; derefW: Set<number>; offsets: boolean; ptrHint: boolean; arith?: boolean; boolDefs?: number; otherDefs?: number }
 
 /** decompose an address expression into base + index * scale + offset */
 export function splitAddr(e: Expr): { base?: Expr; index?: Expr; scale: number; off: number } {
@@ -108,6 +111,7 @@ export function inferTypes(stmtsAll: Stmt[], vars: Map<string, { w: number; kind
       case 'set': case 'setv': {
         const dn = s.k === 'set' ? s.loc : slotName(s.off);
         scan(s.e);
+        if (isBool(s.e)) E(dn).boolDefs = (E(dn).boolDefs ?? 0) + 1; else E(dn).otherDefs = (E(dn).otherDefs ?? 0) + 1;
         if (s.e.k === 'addr' && s.e.str !== undefined) E(dn).str++;
         else if (s.e.k === 'addr' || s.e.k === 'saddr') E(dn).ptrHint = true;
         else if (s.e.k === 'call') { const p = protoOf(s.e.name); if (p && isStringType(p.ret)) E(dn).str++; else if (p && isPointerType(p.ret)) E(dn).ptrHint = true; }
@@ -122,6 +126,7 @@ export function inferTypes(stmtsAll: Stmt[], vars: Map<string, { w: number; kind
   const out = new Map<string, VType>();
   const decide = (n: string, w: number): VType => {
     const e = ev.get(n);
+    if (e && w === 1 && (e.boolDefs ?? 0) > 0 && !e.otherDefs) return { w, bool: true };
     if (!e || w < 8) return { w };
     if (e.str > 0 && ([...e.derefW].every((x) => x === 1))) return { w, ptr: 'char' };
     if (e.derefW.size) {

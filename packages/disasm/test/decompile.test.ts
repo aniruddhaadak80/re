@@ -58,7 +58,7 @@ test('every function of the x86-64 and AArch64 fixtures decompiles to balanced C
       const code = r.code.replace(/"(?:[^"\\]|\\.)*"/g, '""').replace(/'(?:[^'\\]|\\.)'/g, "''").replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
       assert.equal((code.match(/\{/g) ?? []).length, (code.match(/\}/g) ?? []).length, `${file} ${f.name}: braces\n${r.code}`);
       assert.equal((code.match(/\(/g) ?? []).length, (code.match(/\)/g) ?? []).length, `${file} ${f.name}: parentheses\n${r.code}`);
-      assert.doesNotMatch(r.code, /__cond_|__flags\(/, `${file} ${f.name}: unfolded flags\n${r.code}`);
+      assert.doesNotMatch(r.code, /__cond_[a-z]+\((?!__flags_of)|__flags\(|__undef_flags/, `${file} ${f.name}: unfolded flags\n${r.code}`);
       // every goto has its label
       for (const m of r.code.matchAll(/goto (L_[0-9a-f]+);/g)) assert.match(r.code, new RegExp(`^\\s*${m[1]}:`, 'm'), `${file} ${f.name}: label ${m[1]}`);
       // evidence addresses are inside the function's code

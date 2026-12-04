@@ -123,8 +123,12 @@ abstract class Base {
     if (this.env.argRegs.includes(loc)) this.argW.set(loc, w);
   }
 
+  /** does an instruction we do not model change the condition flags? */
+  protected setsFlags(_ins: Insn): boolean { return false; }
+
   protected asm(ins: Insn): void {
     const text = `${ins.mnemonic} ${ins.operands}`.trim();
+    if (this.setsFlags(ins)) this.stmts.push({ k: 'set', loc: 'flags', w: 8, e: { k: 'flags', kind: 'opaque', a: { k: 'raw', text, w: 8 }, b: C(0), w: 8 }, at: ins.address });
     const ws = writes(this.env.arch, ins).filter((r) => r !== 'rsp' && r !== 'sp' && r !== 'esp');
     if (ws.length === 1) { this.set(ws[0]!, 8, { k: 'raw', text: `__asm("${text}")`, w: 8 }, ins.address); return; }
     this.stmts.push({ k: 'asm', text, at: ins.address });
@@ -161,7 +165,7 @@ abstract class Base {
     let consecutive = 0;
     while (consecutive < this.env.argRegs.length && this.argW.has(this.env.argRegs[consecutive]!)) consecutive++;
     if (proto) n = proto.variadic ? Math.max(proto.params.length, consecutive) : proto.params.length;
-    else if (target !== undefined && p.functions.has(target) && !p.functions.get(target)!.isImportStub) n = this.env.paramsOf(target) ?? consecutive;
+    else if (target !== undefined && !p.importByStub.has(target) && !p.functions.get(target)?.isImportStub) n = this.env.paramsOf(target) ?? consecutive;
     else n = consecutive;
     void written;
     n = Math.min(n, this.env.argRegs.length);
@@ -173,7 +177,7 @@ abstract class Base {
     }
     let w = proto ? typeWidth(proto.ret, this.env.ptr) : 0;
     let isVoid = proto ? w === 0 : false;
-    if (!proto && target !== undefined && p.functions.has(target) && this.env.returnsValue(target) === false) { isVoid = true; w = 0; }
+    if (!proto && target !== undefined && !p.importByStub.has(target) && this.env.returnsValue(target) === false) { isVoid = true; w = 0; }
     this.argW.clear();
     const noreturn = !!proto?.noreturn;
     return { e: { k: 'call', fn, ...(name ? { name } : {}), args, at: ins.address, w: isVoid ? -1 : w, ...(note ? { note } : {}) }, w, noreturn };
@@ -195,6 +199,15 @@ abstract class Base {
 interface X86Mem { w: number; seg?: string; base?: string; index?: string; scale: number; disp: number; rip: boolean }
 
 class X64 extends Base {
+  protected setsFlags(ins: Insn): boolean {
+    const m = ins.mnemonic.split(' ').pop()!;
+    if (/^(ptest|vptest|v?pcmp[ei]str[im]|f[u]?comip?|v?u?comis[sd])$/.test(m)) return true;
+    // SSE, AVX and x87 arithmetic leave EFLAGS alone; so do moves, lea, push, pop, nop and friends
+    if (/[xyz]mm|\bk\d|\bst\(/.test(ins.operands) || /^(f|v)/.test(m)) return false;
+    if (/^(mov\w*|lea|push\w*|pop|nop\w*|xchg|bswap|cmov\w+|set\w+|cpuid|rdtsc\w*|prefetch\w*|lfence|mfence|sfence|pause|endbr\d+|cwd|cdq|cqo|cbw|cwde|cdqe|not|leave|enter|stos\w*|lods\w*|movs\w*|cld|std)$/.test(m)) return false;
+    return true;
+  }
+
   /** size of the current instruction's memory operand (iced omits "dword ptr" when a register gives the size) */
   private memSize = 0;
   private parseMem(op: string): X86Mem | undefined {
@@ -264,8 +277,10 @@ class X64 extends Base {
       if (off !== undefined) return { k: 'slot', off, w: mw };
       return { k: 'load', addr: this.addrExpr(ins, m), w: mw };
     }
-    const imm = parseImm(op);
+    let imm = parseImm(op);
     if (imm !== undefined) {
+      // the decoder's own immediate is exact for 64 bit moves (the formatted text can be truncated)
+      if (ins.imms.length === 1 && Number.isSafeInteger(ins.imms[0]) && (BigInt.asIntN(32, BigInt(ins.imms[0]!)) === BigInt.asIntN(32, BigInt(imm)))) imm = ins.imms[0]!;
       if (imm > 0xffff && this.env.p.mem.isMapped(imm)) return this.addrOf(ins, imm);
       return C(imm, w);
     }
@@ -379,7 +394,17 @@ class X64 extends Base {
         if (dc === 'rsp' && s) { const k = parseImm(s); if (fr.sp !== undefined && k !== undefined) fr.sp += m === 'add' ? k : -k; else if (m === 'and') { /* alignment */ } else fr.sp = undefined; return; }
         if (dc === 'rbp' && s) { const k = parseImm(s); if (fr.fp !== undefined && k !== undefined && (m === 'add' || m === 'sub')) fr.fp += m === 'add' ? k : -k; else fr.fp = undefined; return; }
         if (m === 'xor' && d === s && dc) { this.set(dc, w, C(0, w), at); this.flags('test', C(0, w), C(0, w), w, at); return; }
-        if (m === 'adc' || m === 'sbb') { this.asm(ins); return; }
+        if (m === 'adc' || m === 'sbb') {
+          // d = d +/- s +/- CF, with CF read from the flags of the previous compare
+          const cf: Expr = { k: 'cast', a: { k: 'cc', cc: 'b', f: this.reg('flags', 8) }, w, signed: false };
+          const a0 = this.val(ins, d, w), b0 = this.val(ins, s, w);
+          const r: Expr = m === 'adc' ? { k: 'bin', op: '+', a: { k: 'bin', op: '+', a: a0, b: b0, w }, b: cf, w } : { k: 'bin', op: '-', a: { k: 'bin', op: '-', a: a0, b: b0, w }, b: cf, w };
+          // through a temporary: the result reads the old flags, the new flags read the result
+          this.set('tmp', w, r, at);
+          this.flags('res', this.reg('tmp', w), C(0, w), w, at);
+          this.put(ins, d!, this.reg('tmp', w), w);
+          return;
+        }
         const a = this.val(ins, d, w), bb = this.val(ins, s, w);
         const op: BinOp = m === 'add' ? '+' : m === 'sub' ? '-' : m === 'and' ? '&' : m === 'or' ? '|' : '^';
         const r: Expr = { k: 'bin', op, a, b: bb, w };
@@ -421,6 +446,17 @@ class X64 extends Base {
       }
       case 'cmp': this.flags('cmp', this.val(ins, d, w), this.val(ins, s, w), w, at); return;
       case 'test': this.flags('test', this.val(ins, d, w), this.val(ins, s, w), w, at); return;
+      case 'ucomiss': case 'ucomisd': case 'comiss': case 'comisd': case 'vucomiss': case 'vucomisd': case 'vcomiss': case 'vcomisd': {
+        const fw = m.endsWith('ss') ? 4 : 8;
+        const fpv = (op: string | undefined): Expr => {
+          if (!op) return { k: 'raw', text: '?', w: fw };
+          const mm = this.parseMem(op);
+          if (mm) { const e = this.val(ins, op, fw); return e.k === 'load' ? { k: 'raw', text: `*(${fw === 4 ? 'float' : 'double'} *)${e.addr.k === 'addr' && e.addr.name ? '&' + e.addr.name : '0x' + (ins.memAddr ?? 0).toString(16)}`, w: fw } : e; }
+          return { k: 'raw', text: op, w: fw };
+        };
+        this.stmts.push({ k: 'set', loc: 'flags', w: fw, e: { k: 'flags', kind: 'cmp', fp: true, a: fpv(d), b: fpv(s), w: fw }, at });
+        return;
+      }
       case 'xchg': {
         if (d === s) return;
         const dc = canon('x86_64', d ?? ''), sc = canon('x86_64', s ?? '');
@@ -449,6 +485,8 @@ class X64 extends Base {
 interface A64Mem { base: string; disp: number; idx?: string; shift: number; ext?: string; pre: boolean; post?: number }
 
 class A64 extends Base {
+  protected setsFlags(ins: Insn): boolean { return /^(adcs|sbcs|ngcs|bics|ccmp|ccmn|fcmpe?|fccmpe?|setf\d+|rmif|cfinv|axflag|xaflag|msr)$/.test(ins.mnemonic); }
+
   private w(r: string | undefined): number { return r && /^w(\d+|zr|sp)$/.test(r.trim()) ? 4 : 8; }
 
   private val(ins: Insn, op: string | undefined, w: number): Expr {
@@ -701,8 +739,17 @@ class A64 extends Base {
         return;
       }
       case 'ccmp': case 'ccmn': {
-        // flags = cond ? cmp(a, b) : nzcv. Only the common "&&" chains are modelled: keep it opaque
-        break;
+        // flags = cond ? compare(a, b) : nzcv
+        const nz = parseImm(t), cc = this.ccOf(u);
+        if (nz === undefined || !cc) break;
+        const pre: Expr = { k: 'cc', cc, f: this.reg('flags', 8) };
+        this.stmts.push({ k: 'set', loc: 'flags', w: W, e: { k: 'flags', kind: m === 'ccmp' ? 'cmp' : 'cmn', a: this.val(ins, d, W), b: this.val(ins, s, W), w: W, pre, nzcv: nz }, at });
+        return;
+      }
+      case 'fcmp': case 'fcmpe': {
+        const raw = (o: string | undefined): Expr => (o === undefined ? { k: 'raw', text: '?', w: 8 } : /^#/.test(o) ? { k: 'raw', text: o.slice(1).replace(/^0\.0+e\+00$/, '0.0'), w: 8 } : { k: 'raw', text: o, w: 8 });
+        this.stmts.push({ k: 'set', loc: 'flags', w: 8, e: { k: 'flags', kind: 'cmp', fp: true, a: raw(d), b: raw(s), w: 8 }, at });
+        return;
       }
       case 'sxtw': case 'sxth': case 'sxtb': case 'uxtw': case 'uxth': case 'uxtb': {
         const sw = m.endsWith('w') ? 4 : m.endsWith('h') ? 2 : 1;

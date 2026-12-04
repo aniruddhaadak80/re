@@ -123,7 +123,7 @@ export class Printer {
         return `${fn}(${e.args.map((a) => this.expr(a, 2)).join(', ')})${e.note ? ` /* ${e.note.replace(/\*\//g, '* /')} */` : ''}`;
       }
       case 'loc': return e.loc;
-      case 'flags': return `__flags(${this.expr(e.a)}, ${this.expr(e.b)})`;
+      case 'flags': return e.kind === 'opaque' ? `__flags_of(${cString(e.a.k === 'raw' ? e.a.text : '?')})` : `__flags(${this.expr(e.a)}, ${this.expr(e.b)})`;
       case 'cc': return `__cond_${e.cc}(${this.expr(e.f)})`;
       case 'raw': return e.text;
     }
