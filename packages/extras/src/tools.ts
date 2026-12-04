@@ -19,8 +19,9 @@ import { parsePayload } from './firmware/payload.js';
 import { uefiTree } from './firmware/uefi.js';
 import { parseImg4 } from './firmware/img4.js';
 import { parseMbn } from './firmware/mbn.js';
-import { parseUbi } from './firmware/ubi.js';
+import { parseUbi, parseUbifs } from './firmware/ubi.js';
 import { lzmaDecompress } from './firmware/lzma.js';
+import { efiDecompress } from './firmware/tiano.js';
 import type { FwNode } from './firmware/fwtypes.js';
 import { inspectJsEngine } from './v8/v8.js';
 import { inspectGpu } from './gpu/gpu.js';
@@ -380,12 +381,12 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'x_firmware_pack',
-    description: 'Structured detail for one firmware pack format: android-boot, vendor-boot, dtbo, vbmeta, avb-footer, ota (partitions and paged install operations, optional data hash verification), uefi (paged NVRAM variables plus volume and file counts), img4, mbn (segments, digests, certificates), ubi (volumes, LEB maps, UBIFS headers), lzma (unpack an lzma-alone stream at an offset and report its size and hash). kind defaults to the detected format.',
-    inputSchema: { ...P, kind: { type: 'string', description: 'android-boot | vendor-boot | dtbo | vbmeta | avb-footer | ota | uefi | img4 | mbn | ubi | lzma', optional: true }, at: { type: 'number', description: 'Offset for lzma, default 0', optional: true }, partition: { type: 'string', description: 'ota: list install operations for this partition', optional: true }, verify: { type: 'boolean', description: 'ota: hash every operation data blob (default true)', optional: true }, ...LIMIT },
+    description: 'Structured detail for one firmware pack format: android-boot, vendor-boot, dtbo, vbmeta, avb-footer, ota (partitions and paged install operations, optional data hash verification), uefi (paged NVRAM variables plus volume and file counts), img4, mbn (segments, digests, certificates), ubi (volumes, LEB maps, UBIFS headers and paged file listings), ubifs (bare UBIFS image: superblock, master node, paged file listing), lzma, efi or tiano (unpack an lzma-alone, EFI 1.1 or Tiano compressed stream at an offset and report its size and hash). kind defaults to the detected format.',
+    inputSchema: { ...P, kind: { type: 'string', description: 'android-boot | vendor-boot | dtbo | vbmeta | avb-footer | ota | uefi | img4 | mbn | ubi | ubifs | lzma | efi | tiano', optional: true }, at: { type: 'number', description: 'Offset for lzma, efi and tiano, default 0', optional: true }, partition: { type: 'string', description: 'ota: list install operations for this partition', optional: true }, verify: { type: 'boolean', description: 'ota: hash every operation data blob (default true)', optional: true }, ...LIMIT },
     async run(i) {
       const b = await inputBytes(i);
       const det = detectFirmwarePack(b);
-      const map: Record<string, string> = { 'android-boot': 'android-boot', 'android-vendor-boot': 'vendor-boot', 'android-dtbo': 'dtbo', 'android-vbmeta': 'vbmeta', 'avb-footer': 'avb-footer', 'ota-payload': 'ota', uefi: 'uefi', img4: 'img4', 'qcom-mbn': 'mbn', ubi: 'ubi', ubifs: 'ubi' };
+      const map: Record<string, string> = { 'android-boot': 'android-boot', 'android-vendor-boot': 'vendor-boot', 'android-dtbo': 'dtbo', 'android-vbmeta': 'vbmeta', 'avb-footer': 'avb-footer', 'ota-payload': 'ota', uefi: 'uefi', img4: 'img4', 'qcom-mbn': 'mbn', ubi: 'ubi', ubifs: 'ubifs' };
       const k = typeof i.kind === 'string' && i.kind ? i.kind : det ? map[det] : undefined;
       const off = num(i.offset, 0), lim = num(i.limit, 200);
       switch (k) {
@@ -404,10 +405,14 @@ export const TOOLS: ToolDef[] = [
         case 'img4': return jsonSafe(parseImg4(b));
         case 'mbn': { const m = parseMbn(b); return m ? jsonSafe({ ...m, segments: page(m.segments, off, lim) }) : { found: false, hint: 'ELF without a Qualcomm hash segment' }; }
         case 'ubi': {
-          if (det === 'ubifs') { const t = await firmwarePack(b); return jsonSafe(t?.root); }
           const u = parseUbi(b);
-          return jsonSafe({ ...u, volumes: u.volumes.map((v) => ({ ...v, lebs: page(v.lebs, off, lim) })) });
+          return jsonSafe({ ...u, volumes: u.volumes.map((v) => ({ ...v, lebs: page(v.lebs, off, lim), ubifs: v.ubifs?.files ? { ...v.ubifs, files: { ...v.ubifs.files, entries: page(v.ubifs.files.entries, off, lim) } } : v.ubifs })) });
         }
+        case 'ubifs': {
+          const u = parseUbifs(b);
+          return jsonSafe(u.files ? { ...u, files: { ...u.files, entries: page(u.files.entries, off, lim) } } : u);
+        }
+        case 'efi': case 'tiano': { const out = efiDecompress(b, k, { offset: num(i.at, 0), maxOut: 256 << 20 }); return { at: num(i.at, 0), variant: k, unpackedSize: out.length, sha256: sha256(out), head: toHexHead(out) }; }
         case 'lzma': { const out = lzmaDecompress(b, { offset: num(i.at, 0), maxOut: 256 << 20 }); return { at: num(i.at, 0), unpackedSize: out.length, sha256: sha256(out), head: toHexHead(out) }; }
         default: throw new ParseError(k ? `unknown kind ${k}` : 'not a firmware pack format; pass kind or use x_firmware_scan');
       }

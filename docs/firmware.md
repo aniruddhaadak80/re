@@ -42,7 +42,7 @@ revlens extras x-firmware-pack blob.bin --kind lzma --at 0x1234
 ## MCP tools
 
 - `x_firmware_tree`: detect the format and return the tree (`maxDepth`, or `flat` with paging) plus `problems`.
-- `x_firmware_pack`: structured detail for one format, with paging for OTA operations, NVRAM variables, MBN segments and UBI LEB maps. `verify` hashes OTA operation data.
+- `x_firmware_pack`: structured detail for one format, with paging for OTA operations, NVRAM variables, MBN segments, UBI LEB maps and UBIFS file listings. `verify` hashes OTA operation data; `kind: efi` or `kind: tiano` with `at` unpacks an EFI 1.1 or Tiano stream.
 
 ## Library
 

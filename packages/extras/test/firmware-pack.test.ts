@@ -364,6 +364,11 @@ test('tools, CLI and analyzer expose the firmware pack', async () => {
   const nv = await tool('x_firmware_pack').run({ path: fxPath('uefi-flash.bin') }) as { variables: { total: number } };
   assert.equal(nv.variables.total, 8);
   const lz = await tool('x_firmware_pack').run({ path: fxPath('hello.lzma'), kind: 'lzma' }) as { unpackedSize: number; sha256: string };
+  const ti = await tool('x_firmware_pack').run({ path: fxPath('tiano-text.tiano'), kind: 'tiano' }) as { unpackedSize: number; sha256: string };
+  assert.deepEqual([ti.unpackedSize, ti.sha256], [40000, '40249b8113711651d9185d528dd25d0bfd1db7b59e4fab6714956c7e7ecd482c']);
+  const uf = await tool('x_firmware_pack').run({ path: fxPath('rootfs-tree.ubifs'), offset: 2, limit: 3 }) as { files: { entries: { total: number; items: { path: string }[] } } };
+  assert.equal(uf.files.entries.total, 30);
+  assert.deepEqual(uf.files.entries.items.map((e) => e.path), ['var', 'etc/hostname', 'etc/init.d']);
   assert.equal(lz.unpackedSize, 20400);
   assert.deepEqual(await tool('x_firmware_tree').run({ path: fxPath('x86-bcj.bin') }), { found: false, hint: 'Not a firmware pack format. Try x_firmware_scan to find embedded images at any offset.' });
   for (const f of ['vendor_boot-v4.img', 'dtbo.img', 'vbmeta.img', 'krnl.img4', 'qcom-test.mbn', 'ubi.img', 'rootfs.ubifs', 'ota-update.zip']) {
