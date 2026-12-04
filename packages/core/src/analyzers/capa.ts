@@ -47,7 +47,7 @@ export const capaAnalyzer: Analyzer = {
         if (hit) matched.push(typeof pat === 'string' ? pat : pat.source);
       }
       if (matched.length >= (rule.need ?? 1)) {
-        caps.push({ name: rule.name, namespace: rule.namespace, attack: rule.attack, evidence: matched.slice(0, 4).map((snippet) => ({ snippet })) });
+        caps.push({ name: rule.name, namespace: rule.namespace, attack: rule.attack, origin: 'capa-lite', evidence: matched.slice(0, 4).map((snippet) => ({ snippet })) });
       }
     }
     report.capabilities.push(...caps);

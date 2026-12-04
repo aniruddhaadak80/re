@@ -25,7 +25,8 @@
   "dependencies": {
     "@revlens/core": "1.0.0",
     "iced-x86": "^1.22.0",
-    "@alexaltea/capstone-js": "^5.0.9"
+    "@alexaltea/capstone-js": "^5.0.9",
+    "yaml": "^2.9.1"
   },
   "engines": {
     "node": ">=22.12.0"

@@ -18,6 +18,13 @@ export { disasmMatchFunctions, disasmCompareFunctions } from './matchapi.js';
 export { fingerprint, fingerprintAll, matchFunctions, similarity, type Fingerprint, type FunctionMatch, type MatchOptions } from './analysis/match.js';
 export { TOOLS, type Tool, type ToolParam } from './tools.js';
 export { CLI_COMMANDS, type CliCommand } from './cli.js';
+export {
+  triage, triageText, triageToSarif, builtinRules, parseCapRules, parseAttack, parseMbc, runEngine, planRules, STARTER_CAPA_RULES, ATTACK_TACTICS,
+  type TriageResult, type TriageOptions, type TriageCapability, type TriageMatch, type TriageEvidence, type CapRule, type Scope, type AttackRef, type MbcRef,
+} from './triage/index.js';
+export { disasmTriage, readRulePath, type TriageInput } from './triage/api.js';
 export { disasmAnalyzer } from './analyzer.js';
+export { triageAnalyzer } from './triage/analyzer.js';
 import { disasmAnalyzer } from './analyzer.js';
-export const ANALYZERS = [disasmAnalyzer];
+import { triageAnalyzer } from './triage/analyzer.js';
+export const ANALYZERS = [disasmAnalyzer, triageAnalyzer];

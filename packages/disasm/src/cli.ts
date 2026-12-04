@@ -5,6 +5,8 @@ import {
 } from './api.js';
 import { disasmTraceValues, disasmIndirectTargets } from './flowapi.js';
 import { disasmMatchFunctions, disasmCompareFunctions } from './matchapi.js';
+import { disasmTriage } from './triage/api.js';
+import { triageText, triageToSarif, type TriageResult } from './triage/index.js';
 
 export interface CliCommand { name: string; usage: string; summary: string; run(argv: string[]): Promise<number> }
 
@@ -173,4 +175,29 @@ export const CLI_COMMANDS: CliCommand[] = [
       ].join('\n'),
     };
   }),
+  {
+    name: 'triage',
+    usage: 'triage <file> [--rules <file.yml|dir>] [--no-builtin] [--filter s] [--budget-ms n] [--json | --sarif] [--out path] [--fail-on-match]',
+    summary: 'Capability triage (capa style rules, ATT&CK and MBC, evidence addresses); SARIF with --sarif',
+    async run(argv) {
+      const p = parse(argv.map((a) => (a === '--no-builtin' || a === '--sarif' || a === '--fail-on-match' ? `${a}=1` : a)));
+      if (!p.pos[0] || p.flags.help) { err(`usage: revlens ${this.usage}`); return 2; }
+      try {
+        const r = await disasmTriage({ ...common(p), rulesPath: str(p.flags.rules), builtin: p.flags['no-builtin'] ? false : undefined, filter: str(p.flags.filter), budgetMs: num(p.flags['budget-ms']), maxMatches: num(p.flags['max-matches']) }) as TriageResult;
+        const text = p.flags.sarif ? JSON.stringify(triageToSarif(r), null, 2) : p.flags.json ? JSON.stringify(r, null, 2) : triageText(r);
+        const outPath = str(p.flags.out);
+        if (outPath) {
+          const spec = 'node:fs/promises';
+          const fs = (await import(/* @vite-ignore */ spec)) as { writeFile(p: string, d: string): Promise<void> };
+          await fs.writeFile(outPath, text + '\n');
+          err(`wrote ${outPath}`);
+        } else out(text);
+        if (r.ruleErrors.length) err(`${r.ruleErrors.length} rule(s) failed to load: ${r.ruleErrors.slice(0, 3).map((e) => `${e.rule}: ${e.message}`).join('; ')}`);
+        return p.flags['fail-on-match'] && r.capabilities.length ? 2 : 0;
+      } catch (e) {
+        err(`triage: ${(e as Error).message}`);
+        return 1;
+      }
+    },
+  },
 ];

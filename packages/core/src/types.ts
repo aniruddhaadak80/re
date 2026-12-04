@@ -86,7 +86,16 @@ export interface ImportEntry {
 export interface Capability {
   name: string;
   namespace?: string;
+  /** first MITRE ATT&CK technique id */
   attack?: string;
+  /** every ATT&CK technique id the capability maps to */
+  techniques?: string[];
+  /** Malware Behavior Catalog ids, for example B0001 or C0026.002 */
+  mbc?: string[];
+  /** rule scope that matched: file, function, basic block or instruction */
+  scope?: string;
+  /** which engine produced it: capa-lite (imports and strings) or triage (rules over disassembly) */
+  origin?: 'capa-lite' | 'triage';
   evidence: Evidence[];
 }
 

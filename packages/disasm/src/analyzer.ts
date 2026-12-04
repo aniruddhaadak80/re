@@ -13,6 +13,9 @@ const SENSITIVE: { names: string[]; title: string; attack: string; severity: Fin
   { names: ['mprotect', 'virtualprotect', 'virtualalloc', 'mmap'], title: 'Memory protection change call sites', attack: 'T1027', severity: 'info' },
 ];
 
+/** Programs opened by the disasm analyzer, so the triage analyzer that runs next reuses the same analysis. */
+export const programsByBytes = new WeakMap<Uint8Array, Program>();
+
 export const disasmAnalyzer: Analyzer = {
   id: 'disasm',
   title: 'Native code analysis',
@@ -26,6 +29,7 @@ export const disasmAnalyzer: Analyzer = {
       ctx.report.meta.disasm = { error: (e as Error).message };
       return;
     }
+    programsByBytes.set(ctx.bytes, p);
     if (!p.decoder) {
       ctx.report.meta.disasm = { arch: p.img.arch, error: 'no decoder for this architecture', decoderErrors: p.decoderErrors };
       return;

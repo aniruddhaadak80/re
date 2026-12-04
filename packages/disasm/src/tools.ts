@@ -5,6 +5,7 @@ import {
 } from './api.js';
 import { disasmTraceValues, disasmIndirectTargets } from './flowapi.js';
 import { disasmMatchFunctions, disasmCompareFunctions } from './matchapi.js';
+import { disasmTriage } from './triage/api.js';
 
 export interface ToolParam { type: 'string' | 'number' | 'boolean' | 'array' | 'object'; description: string; optional?: boolean }
 export interface Tool { name: string; description: string; inputSchema: Record<string, ToolParam>; run: (input: any) => Promise<unknown> } // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -162,5 +163,20 @@ export const TOOLS: Tool[] = [
       limit: limit(400, 5000),
     },
     run: (i) => disasmCompareFunctions(i),
+  },
+  {
+    name: 'disasm_triage',
+    description: 'Capability triage in the style of Mandiant capa: matches capability rules (API calls, strings, constants, byte patterns, mnemonics, characteristics such as loops, XOR, stack strings and PEB access, sections, imports) over instruction, basic block, function and file scopes, and maps each capability to MITRE ATT&CK and MBC with evidence addresses and file offsets. Built in starter pack of 70+ rules; add capa format YAML rules with rules (text) or rulesPath (file or folder). format sarif returns SARIF 2.1.0. Also works on non native files at file scope.',
+    inputSchema: {
+      path, arch,
+      rules: { type: 'string', description: 'Extra rules in capa YAML (documents separated by ---)', optional: true },
+      rulesPath: { type: 'string', description: 'A capa rule .yml file or a folder of them', optional: true },
+      builtin: { type: 'boolean', description: 'Include the built in starter pack (default true)', optional: true },
+      filter: { type: 'string', description: 'Keep capabilities whose name, namespace, ATT&CK or MBC id contains this text', optional: true },
+      format: { type: 'string', description: 'json (default), sarif or text', optional: true },
+      maxMatches: { type: 'number', description: 'Matches listed per capability (default 8)', optional: true },
+      budgetMs: { type: 'number', description: 'Time budget for the function pass in ms (default 15000); stats.complete says whether every function was seen', optional: true },
+    },
+    run: (i) => disasmTriage(i),
   },
 ];
