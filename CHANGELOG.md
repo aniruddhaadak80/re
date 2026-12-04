@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Structured C decompiler** for x86-64 and AArch64, built in TypeScript with no Ghidra: lifting to an expression IR, SSA-lite folding (flags into conditions, single use definitions into their uses, constants and copies), `if`/`else`, `while`, `do`/`while`, `for`, `switch` from recovered jump tables with the source's case values, `&&`/`||`, calling convention arguments and returns, a table of about 200 libc, POSIX and Win32 prototypes, and basic types (pointers, `char *` from strings and `printf` formats). Every line maps back to its instruction address. New MCP tool `disasm_decompile`, `revlens decompile` now uses it (`--evidence`, `--light`), and the web Disassembler shows a **Decompiled C** tab. Other architectures fall back to the light lift and say so. See [docs/decompiler.md](docs/decompiler.md) for how it works and its limits.
+
 ### Security
 
 - Bump `cross-spawn` to 7.1.2 (pulled in by the MCP SDK) to fix GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, Windows command and argument injection when spawning batch files. `npm audit --omit=dev` is clean again.

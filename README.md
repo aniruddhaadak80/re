@@ -48,7 +48,7 @@ RevLens is inspired by [REA, Reverse Engineer Anything](https://github.com/morlu
 | Area | Formats | What you get | Package |
 | --- | --- | --- | --- |
 | Triage, any file | ELF, PE, Mach-O, WASM, ZIP, JAR, APK, CRX, XPI, VSIX, npm tgz, ASAR, JS bundles, source maps | format, hashes (MD5, SHA, TLSH, CTPH), sections and entropy, imports with imphash, hardening, packers, strings, secrets, endpoints, ATT&CK capabilities, yara-lite rules, SBOM, OSV lookups, diffs, claim checks | `@revlens/core` |
-| Native code | ELF, PE, Mach-O on x86, x86-64, AArch64, ARM, Thumb, Go pclntab | functions, control flow graphs, xrefs, call graph, call paths, byte and instruction search, readable pseudo code with `switch`, value flow to call arguments, jump tables, pointer tables and C++ vtable slots, function matching and diffs across builds | `@revlens/disasm` |
+| Native code | ELF, PE, Mach-O on x86, x86-64, AArch64, ARM, Thumb, Go pclntab | functions, control flow graphs, xrefs, call graph, call paths, byte and instruction search, a structured C decompiler for x86-64 and AArch64 (no Ghidra needed), light pseudo code elsewhere, value flow to call arguments, jump tables, pointer tables and C++ vtable slots, function matching and diffs across builds | `@revlens/disasm` |
 | Android, Java, iOS | APK, DEX, JAR, class, IPA, IL2CPP metadata | manifest, signatures v1 to v3.1, smali matching baksmali, javap output, cross references, native libraries and JNI with RegisterNatives tables, IPA plist and entitlements, app frameworks, Android and iOS app graphs, member diffs between versions | `@revlens/mobile` |
 | Managed runtimes | .NET, Python pyc and PyInstaller, Lua and LuaJIT, BEAM, EVM | metadata and CIL, dis output for 3.7 to 3.13, PyInstaller extraction, luac listings, BEAM chunks, EVM selectors and proxies, P/Invoke to native export maps, .NET member diffs | `@revlens/managed` |
 | JavaScript and Electron | JS, bundles, source maps, ASAR, live pages, Node processes | beautify, deobfuscate, split bundles, endpoints, source recovery, Electron security audit, Playwright capture, scripted scenarios with assertions, capture compare with pixel diffs, WebMCP discovery, CDP targets, Node inspector | `@revlens/webrt` |
@@ -86,7 +86,7 @@ Open **[aniruddhaadak80.github.io/re](https://aniruddhaadak80.github.io/re/)** a
 
 ```bash
 npx revlens analyze ./app.elf                 # every analyzer, readable summary
-npx revlens decompile ./app.elf main          # pseudo code for one function
+npx revlens decompile ./app.elf main          # structured C for one function
 npx revlens apk ./app.apk                     # manifest, signatures, DEX, findings
 npx revlens dotnet ./App.dll il "App.License::Check"
 npx revlens pyinstaller ./tool.exe list
@@ -106,12 +106,12 @@ Every command takes `--json`. Run `npx revlens --help` for the full list, or see
 import { readFile } from 'node:fs/promises';
 import { analyzeAll } from '@revlens/engine';
 import { verifyClaim } from '@revlens/core';
-import { disasmPseudocode } from '@revlens/disasm';
+import { disasmDecompile } from '@revlens/disasm';
 
 const bytes = new Uint8Array(await readFile('app.elf'));
 const report = await analyzeAll(bytes, { name: 'app.elf' });
 console.log(report.file.format, report.meta.disasm);
-console.log((await disasmPseudocode({ bytes, function: 'main' })).pseudocode);
+console.log((await disasmDecompile({ bytes, function: 'main' })).code);
 console.log(verifyClaim(bytes, { kind: 'contains-string', value: 'api.example.com' }, report).verdict);
 ```
 
@@ -253,8 +253,8 @@ The full, honest table is in [docs/comparison.md](docs/comparison.md). The short
 | --- | --- | --- | --- | --- | --- | --- |
 | What you install | Node, or nothing (browser) | Node plus engines you choose | Ghidra, Java, plugin | IDA Pro | radare2 | jadx plugin, Python |
 | Runs in the browser | Yes | No | No | No | No | No |
-| Built in disassembler and pseudo code | Yes, light, with value flow and function matching | Through engines | Yes, Ghidra | Yes, Hex-Rays | Yes | Android only |
-| Full decompiler | Through bridges (Ghidra, r2ghidra, jadx, ILSpy) | Yes, through engines | Yes | Yes | Yes, with plugins | Yes, Java |
+| Built in disassembler and decompiler | Yes, structured C for x86-64 and AArch64, light pseudo code elsewhere, with value flow and function matching | Through engines | Yes, Ghidra | Yes, Hex-Rays | Yes | Android only |
+| Full decompiler | Built in for x86-64 and AArch64 C (no struct or float recovery), Ghidra, r2ghidra, jadx and ILSpy by bridge | Yes, through engines | Yes | Yes | Yes, with plugins | Yes, Java |
 | Android, .NET, Python, Lua, BEAM, EVM without installs | Yes | Partial, most need engines | No | No | No | Android with jadx |
 | JS bundles, Electron, PCAP, HAR, SQLite | Yes | Yes | No | No | No | No |
 | Supply chain: SBOM, OSV, SARIF, rules, diff | Yes | Partial | No | No | No | No |
@@ -530,7 +530,7 @@ More recipes, including several artifacts per run and failing the job on high fi
 
 1.0 shipped the disassembler, mobile, managed runtime, web runtime, extras and bridges packages, the combined engine, the tools pages, MCP over HTTP and the agent plugins. Next, roughly in order. Ideas and pull requests are welcome on every one of them.
 
-- **Native depth:** jump table and `switch` recovery, stack variables and simple types in the pseudo code, constant propagation for indirect calls.
+- **Native depth:** struct and array recovery and floating point in the decompiler, ARM32 and x86 in the structured decompiler, reversing division by magic constants.
 - **Mobile:** AAB protobuf manifests, Hermes bytecode disassembly, app component graphs.
 - **Managed:** BEAM code disassembly, Python 3.14 opcodes, P/Invoke to native export matching.
 - **Bridges:** writing names back to Ghidra and IDA projects, the rest of the adb suite.
