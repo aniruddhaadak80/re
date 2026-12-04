@@ -119,7 +119,7 @@ export class Printer {
       case 'lor': return wrap(`${this.expr(e.a, 4)} || ${this.expr(e.b, 5)}`, 4);
       case 'tern': return wrap(`${this.expr(e.c, 4)} ? ${this.expr(e.a, 3)} : ${this.expr(e.b, 3)}`, 3);
       case 'call': {
-        const fn = e.name ?? (e.fn.k === 'load' ? `(*(void (**)())${this.expr(e.fn.addr, 14)})` : `((void (*)())${this.expr(e.fn, 14)})`);
+        const fn = e.name ?? (e.fn.k === 'load' && e.fn.w === 8 ? `((void (*)())${this.lvalue(e.fn.addr, 8, 14)})` : `((void (*)())${this.expr(e.fn, 14)})`);
         return `${fn}(${e.args.map((a) => this.expr(a, 2)).join(', ')})${e.note ? ` /* ${e.note.replace(/\*\//g, '* /')} */` : ''}`;
       }
       case 'loc': return e.loc;

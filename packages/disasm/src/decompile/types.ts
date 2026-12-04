@@ -82,6 +82,22 @@ export function inferTypes(stmtsAll: Stmt[], vars: Map<string, { w: number; kind
           if (isStringType(pt)) E(n).str++;
           else if (isPointerType(pt)) E(n).ptrHint = true;
         });
+        // printf style format strings type the variadic arguments
+        if (p?.variadic) {
+          const fi = p.params.findIndex((t) => t === 'const char *' && true) ;
+          const fmtIdx = p.params.length - 1;
+          const f = x.args[fmtIdx];
+          if (fi >= 0 && f && f.k === 'addr' && f.str !== undefined) {
+            const convs = [...f.str.matchAll(/%[-+ #0]*(?:\*|\d+)?(?:\.(?:\*|\d+))?(hh|h|ll|l|z|j|t|L)?([diouxXeEfgGcspn%])/g)].filter((m) => m[2] !== '%');
+            convs.forEach((m, i) => {
+              const a = x.args[fmtIdx + 1 + i];
+              const n = a ? nameOf(a) : undefined;
+              if (!n) return;
+              if (m[2] === 's') E(n).str++;
+              else if (m[2] === 'p') E(n).ptrHint = true;
+            });
+          }
+        }
         scan(x.fn); for (const a of x.args) scan(a); return;
       }
       default: for (const c of children(x)) scan(c);

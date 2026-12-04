@@ -5,6 +5,7 @@ import {
 } from './api.js';
 import { disasmTraceValues, disasmIndirectTargets } from './flowapi.js';
 import { disasmMatchFunctions, disasmCompareFunctions } from './matchapi.js';
+import { disasmDecompile } from './decompileapi.js';
 
 export interface ToolParam { type: 'string' | 'number' | 'boolean' | 'array' | 'object'; description: string; optional?: boolean }
 export interface Tool { name: string; description: string; inputSchema: Record<string, ToolParam>; run: (input: any) => Promise<unknown> } // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -41,8 +42,19 @@ export const TOOLS: Tool[] = [
     run: (i) => disasmFunction(i),
   },
   {
+    name: 'disasm_decompile',
+    description: 'Structured C decompilation of one function, in TypeScript with no Ghidra: x86-64 (SysV, Win64) and AArch64 lifted to an IR, SSA-lite expression folding, if/else, while, do/while, switch (from recovered jump tables), && and ||, calling convention arguments and returns, and basic types (pointers, char * from strings and libc prototypes). Returns code, signature, params, locals, stats (gotos left), notes and limits; evidence:true adds the instruction address of every line. Other architectures fall back to the light lift (engine says which).',
+    inputSchema: {
+      path, arch, function: fn,
+      maxLines: { type: 'number', description: 'Max lines of code (default 400)', optional: true },
+      engine: { type: 'string', description: 'auto (default), structured or light', optional: true },
+      evidence: { type: 'boolean', description: 'Include line -> instruction address pairs', optional: true },
+    },
+    run: (i) => disasmDecompile(i),
+  },
+  {
     name: 'disasm_pseudocode',
-    description: 'Readable C like pseudo code for one function (if/else and loop recovery, goto fallback) with call arguments and string literals inlined, plus a summary (calls, strings, constants, size, cyclomatic complexity).',
+    description: 'Light, fast pseudo code (registers as variables; prefer disasm_decompile for structured C). Readable C like pseudo code for one function (if/else and loop recovery, goto fallback) with call arguments and string literals inlined, plus a summary (calls, strings, constants, size, cyclomatic complexity).',
     inputSchema: { path, arch, function: fn, maxLines: { type: 'number', description: 'Max output lines (default 300)', optional: true } },
     run: (i) => disasmPseudocode(i),
   },

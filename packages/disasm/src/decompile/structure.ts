@@ -304,6 +304,8 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
         if (ctx.loopBody && !ctx.loopBody.has(j) && j !== ctx.loopExit) j = undefined;
         else if (ctx.follow !== undefined && j !== ctx.follow && !dominates(b, j)) j = undefined;
       }
+      // a duplicated tail is inlined into each branch, never used as the join
+      if (j !== undefined && dup(j)) j = undefined;
       const follow = j ?? ctx.follow;
       if (ctx.depth >= maxDepth) {
         if (n.kind === 'cond') {
@@ -456,6 +458,8 @@ function rewrite(list: SAst[], empty: (id: number) => boolean, terminal: (id: nu
       if (th.length === 0 && !el) continue; // conditions are side effect free
       const lt = lastReal(th);
       if (el && lt && isJump(lt, terminal)) { out.push({ k: 'if', c, then: th }); out.push(...el); continue; }
+      const le = el ? lastReal(el) : undefined;
+      if (el && le && isJump(le, terminal)) { out.push({ k: 'if', c: notC(c), then: el }); out.push(...th); continue; }
       out.push({ k: 'if', c, then: th, ...(el ? { else: el } : {}) });
       continue;
     }
