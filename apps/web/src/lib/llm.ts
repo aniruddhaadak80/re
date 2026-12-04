@@ -7,21 +7,29 @@ import type { ChatMessage } from '@revlens/explain/answer';
 
 export interface BrowserModel { id: string; label: string; license: string; downloadMB: number; note: string }
 
-/** Small instruction models with permissive licences, compiled for WebLLM. */
-export const BROWSER_MODELS: BrowserModel[] = [
-  { id: 'Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC', label: 'Qwen2.5 Coder 0.5B', license: 'Apache-2.0', downloadMB: 280, note: 'Trained on code. Best default.' },
-  { id: 'SmolLM2-360M-Instruct-q4f16_1-MLC', label: 'SmolLM2 360M', license: 'Apache-2.0', downloadMB: 200, note: 'Smallest and fastest; weaker at code.' },
+/**
+ * Small instruction models with permissive licences, compiled for WebLLM. The f16 builds need the
+ * shader-f16 GPU feature; GPUs without it get the f32 builds. Both have a 4096 token context, so
+ * prompts are trimmed to fit (see PROMPT_CHARS).
+ */
+const MODELS = [
+  { key: 'qwen-coder', f16: 'Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC', f32: 'Qwen2.5-Coder-0.5B-Instruct-q4f32_1-MLC', label: 'Qwen2.5 Coder 0.5B', license: 'Apache-2.0', downloadMB: 300, note: 'Trained on code. Best default.' },
+  { key: 'smollm2', f16: 'SmolLM2-360M-Instruct-q4f16_1-MLC', f32: 'SmolLM2-360M-Instruct-q4f32_1-MLC', label: 'SmolLM2 360M', license: 'Apache-2.0', downloadMB: 220, note: 'Smallest and fastest; weaker at code.' },
 ];
+export function browserModels(f16: boolean): BrowserModel[] { return MODELS.map((m) => ({ id: f16 ? m.f16 : m.f32, label: m.label, license: m.license, downloadMB: f16 ? m.downloadMB : Math.round(m.downloadMB * 1.4), note: m.note })); }
+export const BROWSER_MODELS: BrowserModel[] = [...browserModels(true), ...browserModels(false)];
+/** Prompt budget in characters for a 4096 token context with room for the reply. */
+export const PROMPT_CHARS = 9000;
 
-export interface GpuStatus { ok: boolean; reason?: string }
+export interface GpuStatus { ok: boolean; f16?: boolean; reason?: string }
 
 /** Whether this browser can run a WebGPU model, with a plain reason when it cannot. */
 export async function webgpuStatus(): Promise<GpuStatus> {
-  const nav = (typeof navigator !== 'undefined' ? navigator : undefined) as (Navigator & { gpu?: { requestAdapter(): Promise<unknown | null> } }) | undefined;
+  const nav = (typeof navigator !== 'undefined' ? navigator : undefined) as (Navigator & { gpu?: { requestAdapter(): Promise<{ features: { has(f: string): boolean } } | null> } }) | undefined;
   if (!nav?.gpu) return { ok: false, reason: 'This browser has no WebGPU. Chrome or Edge 113+, or Safari 26+, can run the in-browser model.' };
   try {
     const adapter = await nav.gpu.requestAdapter();
-    return adapter ? { ok: true } : { ok: false, reason: 'WebGPU is present but no GPU adapter is available (blocked or unsupported hardware).' };
+    return adapter ? { ok: true, f16: adapter.features.has('shader-f16') } : { ok: false, reason: 'WebGPU is present but no GPU adapter is available (blocked or unsupported hardware).' };
   } catch (e) { return { ok: false, reason: `WebGPU failed: ${(e as Error).message}` }; }
 }
 

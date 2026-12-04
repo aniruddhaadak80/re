@@ -8,7 +8,7 @@ import type { Verification, NamesDoc } from '@revlens/explain/verify';
 import type { ChatMessage } from '@revlens/explain/answer';
 import { chat, providerFrom } from '@revlens/explain/provider';
 import { toolInWorker } from '../lib/engine';
-import { BROWSER_MODELS, browserChat, deleteCachedModel, isModelCached, loadBrowserModel, loadedModel, webgpuStatus, type GpuStatus } from '../lib/llm';
+import { browserModels, browserChat, PROMPT_CHARS, deleteCachedModel, isModelCached, loadBrowserModel, loadedModel, webgpuStatus, type GpuStatus } from '../lib/llm';
 import { cx } from '../lib/util';
 import { CopyButton } from './ui';
 
@@ -38,7 +38,7 @@ function markdown(v: Verification): string {
 export function ExplainPanel({ fileId, fn, fileName }: { fileId: string; fn: { addr: string; name: string }; fileName?: string }) {
   const [mode, setMode] = useState<Mode>('evidence');
   const [gpu, setGpu] = useState<GpuStatus | null>(null);
-  const [model, setModel] = useState(BROWSER_MODELS[0]!.id);
+  const [model, setModel] = useState('');
   const [cached, setCached] = useState<Record<string, boolean>>({});
   const [consent, setConsent] = useState(false);
   const [progress, setProgress] = useState<{ progress: number; text: string } | null>(null);
@@ -51,8 +51,13 @@ export function ExplainPanel({ fileId, fn, fileName }: { fileId: string; fn: { a
   useEffect(() => { setRes(null); setErr(''); }, [fileId, fn.addr]);
   useEffect(() => {
     if (mode !== 'browser' || gpu) return;
-    void webgpuStatus().then(setGpu);
-    void Promise.all(BROWSER_MODELS.map(async (m) => [m.id, await isModelCached(m.id)] as const)).then((xs) => setCached(Object.fromEntries(xs)));
+    void webgpuStatus().then((g) => {
+      setGpu(g);
+      if (!g.ok) return;
+      const list = browserModels(!!g.f16);
+      setModel(list[0]!.id);
+      void Promise.all(list.map(async (m) => [m.id, await isModelCached(m.id)] as const)).then((xs) => setCached(Object.fromEntries(xs)));
+    });
   }, [mode, gpu]);
 
   const verify = async (answer: string, engine: string): Promise<void> => {
@@ -71,9 +76,9 @@ export function ExplainPanel({ fileId, fn, fileName }: { fileId: string; fn: { a
         return;
       }
       setBusy('Building the evidence pack');
-      const ev = await toolInWorker<{ messages: ChatMessage[] }>(fileId, 'explain_evidence', { function: fn.addr });
+      const ev = await toolInWorker<{ messages: ChatMessage[] }>(fileId, 'explain_evidence', { function: fn.addr, ...(mode === 'browser' ? { maxPromptChars: PROMPT_CHARS } : {}) });
       if (mode === 'browser') {
-        if (!gpu?.ok) throw new Error(gpu?.reason ?? 'WebGPU is not available');
+        if (!gpu?.ok || !model) throw new Error(gpu?.reason ?? 'WebGPU is not available');
         if (loadedModel() !== model) {
           if (!cached[model] && !consent) throw new Error('Tick the box to allow the one-time model download first.');
           setBusy('Starting the model');
@@ -98,7 +103,8 @@ export function ExplainPanel({ fileId, fn, fileName }: { fileId: string; fn: { a
   );
   const v = res?.verification;
   const accepted = v?.renames.filter((r) => r.accepted) ?? [];
-  const sel = BROWSER_MODELS.find((m) => m.id === model)!;
+  const models = browserModels(!!gpu?.f16);
+  const sel = models.find((m) => m.id === model) ?? models[0]!;
 
   return (
     <div className="card p-4" data-testid="explain-panel">
@@ -118,7 +124,7 @@ export function ExplainPanel({ fileId, fn, fileName }: { fileId: string; fn: { a
             <>
               <label className="block"><span className="text-muted">Model</span>
                 <select className="input mt-1" value={model} onChange={(e) => setModel(e.target.value)} aria-label="In-browser model">
-                  {BROWSER_MODELS.map((m) => <option key={m.id} value={m.id}>{m.label} ({m.license}, about {m.downloadMB} MB{cached[m.id] ? ', cached' : ''})</option>)}
+                  {models.map((m) => <option key={m.id} value={m.id}>{m.label} ({m.license}, about {m.downloadMB} MB{cached[m.id] ? ', cached' : ''})</option>)}
                 </select>
               </label>
               <p className="text-muted">{sel.note}</p>

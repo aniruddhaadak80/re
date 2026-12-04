@@ -42,7 +42,6 @@ const IDENT_RE = /^[A-Za-z_][\w:$@.]{0,127}$/;
 const RENAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const KEYWORDS = new Set(['if', 'else', 'while', 'for', 'do', 'switch', 'case', 'return', 'sizeof', 'void', 'int', 'char', 'long', 'unsigned', 'signed', 'short', 'bool', 'struct', 'uint8_t', 'uint16_t', 'uint32_t', 'uint64_t', 'int32_t', 'int64_t', 'size_t', 'goto', 'break', 'continue', 'NULL', 'true', 'false', 'e.g', 'i.e', 'etc']);
 
-const lower = (s: string) => s.toLowerCase();
 const parseHex = (s: string): number | undefined => { const n = parseInt(s, 16); return Number.isSafeInteger(n) ? n : undefined; };
 function normAddr(s: string): string | undefined { const m = /^(?:0x)?([0-9a-fA-F]{1,16})$/.exec(s.trim()); if (!m) return undefined; const n = parseHex(m[1]!); return n === undefined ? undefined : '0x' + n.toString(16); }
 

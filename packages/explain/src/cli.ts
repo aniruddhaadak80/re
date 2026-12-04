@@ -64,8 +64,9 @@ export const CLI_COMMANDS: CliCommand[] = [
       const { input, rest, json } = parse(argv, t.inputSchema);
       input.path ??= rest[0];
       if (input.function === undefined && rest[1]) input.function = rest[1];
-      if (!input.path || typeof input.answer !== 'string') { console.error(this.usage); return 2; }
-      if (input.answer.startsWith('@')) { const spec = 'node:fs/promises'; const fs = (await import(/* @vite-ignore */ spec)) as { readFile(p: string, e: 'utf8'): Promise<string> }; input.answer = await fs.readFile(input.answer.slice(1), 'utf8'); }
+      const ans = input.answer;
+      if (!input.path || typeof ans !== 'string') { console.error(this.usage); return 2; }
+      if (ans.startsWith('@')) { const spec = 'node:fs/promises'; const fs = (await import(/* @vite-ignore */ spec)) as { readFile(p: string, e: 'utf8'): Promise<string> }; input.answer = await fs.readFile(ans.slice(1), 'utf8'); }
       if (!json) input.format = 'text';
       try {
         const out = await t.run(input) as { text?: string; verification?: { score: { unsupported: number; partial: number } } };

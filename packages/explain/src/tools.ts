@@ -137,13 +137,13 @@ export const TOOLS: Tool[] = [
   {
     name: 'explain_evidence',
     description: 'The evidence pack for a function (or the whole file without function): numbered facts with addresses, file offsets and byte checks, plus ready chat messages. Use it to explain with your own model, then check the answer with explain_verify.',
-    inputSchema: { path, bytes, function: { ...fn, optional: true }, arch: { type: 'string', description: 'Fat Mach-O slice', optional: true }, question: providerParams.question! },
+    inputSchema: { path, bytes, function: { ...fn, optional: true }, arch: { type: 'string', description: 'Fat Mach-O slice', optional: true }, question: providerParams.question!, maxPromptChars: { type: 'number', description: 'Trim the prompt to this many characters for small context windows (default 48000)', optional: true } },
     async run(i) {
       const { bytes: b, name } = await bytesOf(i);
       const f = fnArg(i.function);
       const report = f === undefined ? await analyze(b, { name }) : undefined;
       const pack = await packFor({ bytes: b, name, function: f, report, arch: i.arch });
-      return { pack, messages: buildMessages(pack, typeof i.question === 'string' ? i.question : undefined) };
+      return { pack, messages: buildMessages(pack, typeof i.question === 'string' ? i.question : undefined, { maxChars: typeof i.maxPromptChars === 'number' ? i.maxPromptChars : undefined }) };
     },
   },
   {

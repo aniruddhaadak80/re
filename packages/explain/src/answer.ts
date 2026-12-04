@@ -109,20 +109,31 @@ const SYSTEM = [
   '{"summary": "one sentence", "statements": [{"text": "...", "cites": ["E1"]}], "renames": [{"address": "0x...", "name": "snake_case_name", "reason": "...", "cites": ["E2"]}], "unknowns": ["..."]}',
 ].join('\n');
 
-/** Chat messages asking a model to explain a pack. Only facts and pseudo code go in; never file bytes. */
-export function buildMessages(pack: EvidencePack, question?: string): ChatMessage[] {
+/**
+ * Chat messages asking a model to explain a pack. Only facts and pseudo code go in; never file
+ * bytes. maxChars trims the prompt for small context windows: pseudo code first, then the last
+ * facts (the verifier still knows every fact, so a trimmed prompt cannot make a claim pass).
+ */
+export function buildMessages(pack: EvidencePack, question?: string, opts: { maxChars?: number } = {}): ChatMessage[] {
   const what = pack.scope === 'function'
     ? `Explain what the function ${pack.function!.name} at ${pack.function!.addr} does.${pack.function!.autoNamed ? ` It has no real name, so suggest one rename for ${pack.function!.addr}; you may also rename auto-named callees.` : ' Suggest renames only for auto-named callees (names like sub_1234).'}`
     : 'Explain what this file is and what it is likely to do.';
-  const user = [
-    what,
-    question ? `The user asks: ${question.slice(0, 500)}` : '',
-    '',
-    `File: ${pack.file.name ?? '(unnamed)'} ${pack.file.format ?? ''} ${pack.file.arch ?? ''}, sha256 ${pack.file.sha256}`,
-    '',
-    'Evidence facts (cite these ids):',
-    factLines(pack),
-    pack.context ? `\nPseudo code for context (not citable; cite the facts instead):\n${pack.context}` : '',
-  ].filter((x) => x !== '').join('\n');
-  return [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }];
+  const budget = Math.max(2000, opts.maxChars ?? 48_000) - SYSTEM.length;
+  const head = [what, question ? `The user asks: ${question.slice(0, 500)}` : '', '', `File: ${pack.file.name ?? '(unnamed)'} ${pack.file.format ?? ''} ${pack.file.arch ?? ''}, sha256 ${pack.file.sha256}`, '', 'Evidence facts (cite these ids):'].filter((x, i) => x !== '' || i === 2 || i === 4).join('\n');
+  const lines = factLines(pack).split('\n');
+  let facts = lines;
+  let used = head.length + lines.join('\n').length + 2;
+  if (used > budget) {
+    facts = [];
+    used = head.length + 64;
+    for (const l of lines) { if (used + l.length + 1 > budget) break; facts.push(l); used += l.length + 1; }
+    facts.push(`(${lines.length - facts.length} more facts omitted to fit)`);
+  }
+  let context = '';
+  if (pack.context) {
+    const room = budget - used - 80;
+    const intro = '\nPseudo code for context (not citable; cite the facts instead):\n';
+    if (room > 400) context = intro + (pack.context.length > room ? pack.context.slice(0, pack.context.lastIndexOf('\n', room) > 0 ? pack.context.lastIndexOf('\n', room) : room) + '\n/* ... trimmed */' : pack.context);
+  }
+  return [{ role: 'system', content: SYSTEM }, { role: 'user', content: head + '\n' + facts.join('\n') + context }];
 }

@@ -210,6 +210,17 @@ test('ledger: supported statements become byte-bound claims that re-verify, the 
   assert.equal(back.items().length, rec.claims.length + rec.unknowns.length);
 });
 
+test('prompt budget: small context windows get a trimmed prompt that still verifies', async () => {
+  const pack = await X.buildFunctionPack(bytesOf(ELF), 'main');
+  const full = X.buildMessages(pack);
+  const small = X.buildMessages(pack, 'what does it print?', { maxChars: 3000 });
+  const len = (m: X.ChatMessage[]) => m.reduce((n, x) => n + x.content.length, 0);
+  assert.ok(len(small) <= 3200, `trimmed prompt is ${len(small)} chars`);
+  assert.ok(len(small) < len(full));
+  assert.match(small[1]!.content, /E1 \[function\] function main/);
+  assert.match(small[1]!.content, /what does it print/);
+});
+
 // ---------------- parsing ----------------
 test('parseAnswer: JSON in fences or prose, alternate keys, and plain text with [E#] citations', () => {
   const a = X.parseAnswer('blah {"statements":[{"claim":"x calls y","citations":"E1, E2"}],"rename":[{"addr":"0x10","newName":"foo","why":"E3 shows it"}]} trailing');
