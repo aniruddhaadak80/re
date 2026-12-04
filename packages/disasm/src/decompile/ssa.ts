@@ -205,8 +205,19 @@ export class Ssa {
     const E = s.e;
     if (size(E) > (this.opts.maxFoldSize ?? 48)) return false;
     const call = hasCall(E), mem = hasMem(E);
-    if (multi && (call || mem)) return false;
     const reads = readsOf(E);
+    // flags of a compare that reads memory or an unmodelled register (ucomisd xmm0, [mem]) copied into
+    // later conditions of the same block: fine when nothing in between has a side effect
+    if (multi && mem && !call && s.loc === 'flags' && d.bi === ub && us > d.si) {
+      for (let k = d.si + 1; k < us; k++) {
+        const t = this.blocks[ub]!.stmts[k]!;
+        if (t.k === 'set' && t.dead) continue;
+        if (this.sideEffect(t)) return false;
+        for (const dd of this.stmtDefs(t)) if (reads.some((r) => r.loc === dd.loc)) return false;
+      }
+      return true;
+    }
+    if (multi && (call || mem)) return false;
     if (d.bi === ub) {
       if (us <= d.si) return false;
       for (let k = d.si + 1; k < us; k++) {
@@ -365,41 +376,98 @@ export class Ssa {
     return true;
   }
 
-  /** flags that could not be folded into their branch become a boolean computed where they are set */
+  /** flags that could not be folded into their branch become a boolean computed where they are set.
+   *  Works on webs: flags set on several paths (each case does "test r, r") and read once at the join
+   *  ("cmovns") become one boolean variable assigned on every path. */
   private flagsToBool(): void {
     const uses = this.uses();
+    const done = new Set<number>();
+    const pending: { D: number[]; codes: string[]; tag: string }[] = [];
     this.blocks.forEach((b, bi) => b.stmts.forEach((s, si) => {
       if (s.k !== 'set' || s.dead || s.loc !== 'flags') return;
-      const id = this.defAt[bi]![si]!.find((x) => this.defs[x]!.kind === 'set');
-      if (id === undefined) return;
-      const us = uses.get(id) ?? [];
-      if (!us.length || !us.every((u) => u.r.defs?.length === 1)) return;
-      // every use must be a condition code applied to these flags, all with the same code
-      let cc: string | undefined;
+      const id0 = this.defAt[bi]![si]!.find((x) => this.defs[x]!.kind === 'set');
+      if (id0 === undefined || done.has(id0)) return;
+      // the web: every def that shares a use with id0, transitively
+      const D = new Set<number>([id0]);
+      const U = new Map<string, { bi: number; si: number; r: Read }>();
+      const queue = [id0];
       let ok = true;
-      for (const u of us) {
-        for (const e of stmtExprs(this.blocks[u.bi]!.stmts[u.si]!)) mapExpr(e, (x) => {
-          if (x.k === 'cc' && x.f.k === 'loc' && x.f.defs?.[0] === id) { if (cc === undefined) cc = x.cc; else if (cc !== x.cc) ok = false; }
-          else if (x.k === 'loc' && x.defs?.[0] === id) { /* checked below */ }
+      while (queue.length && ok) {
+        const d = queue.pop()!;
+        if (!this.setStmt(d) || this.setStmt(d)!.loc !== 'flags') { ok = false; break; }
+        for (const u of uses.get(d) ?? []) {
+          U.set(`${u.bi}:${u.si}:${(u.r.defs ?? []).join(',')}`, u);
+          for (const x of u.r.defs ?? []) if (!D.has(x)) { D.add(x); queue.push(x); if (D.size > 64) ok = false; }
+        }
+      }
+      for (const d of D) done.add(d);
+      if (!ok || !U.size) return;
+      const inWeb = (x: Expr) => x.k === 'loc' && x.loc === 'flags' && !!x.defs?.length && x.defs.every((d) => D.has(d));
+      const touches = (x: Expr) => x.k === 'loc' && !!x.defs?.some((d) => D.has(d));
+      // every use must be a condition code applied to these flags
+      const codes = new Set<string>();
+      const stmts = new Map<string, { bi: number; si: number }>();
+      for (const u of U.values()) stmts.set(`${u.bi}:${u.si}`, u);
+      for (const u of stmts.values()) for (const e of stmtExprs(this.blocks[u.bi]!.stmts[u.si]!)) {
+        let inCc = 0, all = 0;
+        mapExpr(e, (x) => {
+          if (x.k === 'cc' && touches(x.f)) { if (!inWeb(x.f)) ok = false; inCc++; codes.add(x.cc); }
+          if (touches(x)) all++;
           return x;
         });
+        if (all !== inCc) ok = false;
       }
-      if (!ok || cc === undefined) return;
-      let bare = false;
-      for (const u of us) for (const e of stmtExprs(this.blocks[u.bi]!.stmts[u.si]!)) {
-        const inCc = new Set<Expr>();
-        mapExpr(e, (x) => { if (x.k === 'cc') inCc.add(x.f); return x; });
-        mapExpr(e, (x) => { if (x.k === 'loc' && x.defs?.[0] === id && ![...inCc].some((f) => f === x || (f.k === 'loc' && f.defs?.[0] === id))) bare = true; return x; });
-      }
-      if (bare) return;
-      const code = cc;
-      b.stmts[si] = { ...s, w: 1, e: simplify({ k: 'cc', cc: code, f: s.e }) };
-      const info = this.defInfo.get(id); if (info) info.w = 1;
-      for (const u of new Map(us.map((x) => [x.bi * 1e6 + x.si, x])).values()) {
-        const st = this.blocks[u.bi]!.stmts;
-        st[u.si] = mapStmt(st[u.si]!, (e) => mapExpr(e, (x) => (x.k === 'cc' && x.f.k === 'loc' && x.f.defs?.[0] === id ? { ...x.f, w: 1 } : x)));
-      }
+      if (!ok || !codes.size || codes.size > 4) return;
+      const tag = `__fu${pending.length}`;
+      for (const u of stmts.values()) (this.blocks[u.bi]!.stmts[u.si]! as unknown as Record<string, boolean>)[tag] = true;
+      pending.push({ D: [...D], codes: [...codes], tag });
     }));
+    // apply: each condition code gets its own boolean, assigned where the flags were set
+    let fresh = 0;
+    for (const { D, codes, tag } of pending) {
+      const newIds = new Map<string, Map<number, number>>(); // code -> flags def -> boolean def
+      codes.forEach((code, ci) => {
+        const loc = ci === 0 ? 'flags' : `flags_${code}_${fresh++}`;
+        const m = new Map<number, number>();
+        for (const d of D) {
+          const def = this.defs[d]!;
+          const blk = this.blocks[def.bi]!;
+          const st = blk.stmts.find((x) => x.k === 'set' && (x as { def?: number }).def === d) as (Stmt & { k: 'set' }) | undefined;
+          if (!st) return;
+          const orig = (st as { orig?: Expr }).orig ?? st.e;
+          const e = simplify({ k: 'cc', cc: code, f: orig });
+          if (ci === 0) {
+            const idx = blk.stmts.indexOf(st);
+            blk.stmts[idx] = { ...st, w: 1, e, orig } as Stmt;
+            const info = this.defInfo.get(d); if (info) info.w = 1;
+            m.set(d, d);
+          } else {
+            const id = this.defs.length;
+            this.defs.push({ id, loc, bi: def.bi, si: def.si, kind: 'set' });
+            const idx = blk.stmts.findIndex((x) => x.k === 'set' && (x as { def?: number }).def === d);
+            blk.stmts.splice(idx + 1, 0, { k: 'set', loc, w: 1, e, at: st.at, def: id } as Stmt);
+            this.defInfo.set(id, { at: st.at, k: 'set', w: 1 });
+            m.set(d, id);
+          }
+        }
+        newIds.set(code, m);
+      });
+      const Dset = new Set(D);
+      for (const blk of this.blocks) blk.stmts = blk.stmts.map((st) => {
+        if (!(st as unknown as Record<string, boolean>)[tag]) return st;
+        const r = mapStmt(st, (e) => mapExpr(e, (x) => {
+          if (x.k !== 'cc' || x.f.k !== 'loc' || !x.f.defs?.every((d) => Dset.has(d))) return x;
+          const m = newIds.get(x.cc)!;
+          const loc = codes.indexOf(x.cc) === 0 ? 'flags' : this.defs[m.get(x.f.defs[0]!)!]!.loc;
+          return { ...x.f, loc, w: 1, defs: x.f.defs.map((d) => m.get(d)!) };
+        }));
+        return r;
+      });
+    }
+    for (const b of this.blocks) for (const st of b.stmts) {
+      delete (st as { orig?: Expr }).orig;
+      for (let k = 0; k < pending.length; k++) delete (st as unknown as Record<string, boolean>)[`__fu${k}`];
+    }
   }
 
   /** out of SSA: def-use webs become variables */

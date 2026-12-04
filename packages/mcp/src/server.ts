@@ -49,7 +49,7 @@ const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const
 const wrap = <A,>(fn: (a: A) => Promise<ReturnType<typeof text>>) => async (a: A) => { try { return await fn(a); } catch (e) { return fail(e); } };
 
 const NEXT: Record<string, string> = {
-  elf: 'disasm_list_functions, disasm_pseudocode, disasm_xrefs', pe: 'disasm_list_functions, disasm_pseudocode, disasm_xrefs', macho: 'disasm_list_functions, disasm_pseudocode',
+  elf: 'disasm_list_functions, disasm_decompile, disasm_xrefs', pe: 'disasm_list_functions, disasm_decompile, disasm_xrefs', macho: 'disasm_list_functions, disasm_decompile',
   'macho-fat': 'disasm_info, disasm_list_functions', dotnet: 'managed_dotnet_types, managed_dotnet_method_il, managed_dotnet_search',
   apk: 'mobile_manifest, mobile_dex_classes, mobile_dex_method, mobile_dex_xrefs', dex: 'mobile_dex_classes, mobile_dex_method', class: 'mobile_java_class', jar: 'mobile_dex_search, mobile_java_class',
   ipa: 'mobile_ipa_info, mobile_app_framework', js: 'web_js_deobfuscate, web_bundle_modules, web_js_endpoints', sourcemap: 'web_sourcemap_recover', asar: 'web_asar_list, web_electron_audit',
@@ -235,7 +235,7 @@ export function createServer(): { server: McpServer; tools: ToolInfo[] } {
     `Reverse engineer the file at ${path} with the RevLens tools.`,
     '1. Call analyze_file. Note the format, hashes, hardening, components and the top findings.',
     '2. Follow the "next" hint for the format: disasm_* for native code, managed_* for .NET, Python, Lua, BEAM and EVM, mobile_* for APK, DEX, class and IPA, web_* for JavaScript, Electron, PCAP, SQLite and HAR.',
-    '3. For native code, list functions, read main or the entry point with disasm_pseudocode, and follow disasm_xrefs from interesting strings and imports.',
+    '3. For native code, list functions, read main or the entry point with disasm_decompile (structured C; disasm_pseudocode for other architectures), and follow disasm_xrefs from interesting strings and imports.',
     '4. Before you state a fact, check it with verify_claim or cite the offset, address or path that shows it.',
     '5. Finish with a short report: what the file is, what it does, risks found, and the evidence for each point.',
   ].join('\n') } }] }));
@@ -246,7 +246,7 @@ export function createServer(): { server: McpServer; tools: ToolInfo[] } {
     argsSchema: { path: z.string().describe('Path to the binary'), function: z.string().describe('Function name or address, for example main or 0x401000') },
   }, ({ path, function: fn }) => ({ messages: [{ role: 'user', content: { type: 'text', text: [
     `Explain the function ${fn} in ${path}.`,
-    'Call disasm_pseudocode and disasm_function for it, then disasm_xrefs to see who calls it and what it calls.',
+    'Call disasm_decompile and disasm_function for it, then disasm_xrefs to see who calls it and what it calls.',
     'Describe inputs, outputs, side effects and any strings or imports it uses. Cite addresses for each statement and say where you are unsure.',
   ].join('\n') } }] }));
 

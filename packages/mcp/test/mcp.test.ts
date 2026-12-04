@@ -52,7 +52,7 @@ test('analyze_file returns one combined report (core plus disasm)', async () => 
   const o = JSON.parse(await call('analyze_file', { path: S('disasm/hello-x64.elf') }));
   assert.equal(o.file.format, 'elf');
   assert.ok(o.deep.some((d: string) => d.startsWith('disasm: x86_64')), JSON.stringify(o.deep));
-  assert.match(o.next, /disasm_pseudocode/);
+  assert.match(o.next, /disasm_decompile/);
 });
 
 test('disasm tool: pseudocode for main', async () => {
