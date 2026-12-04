@@ -84,7 +84,7 @@ export class Printer {
         const uns = e.op.endsWith('u') && e.op !== '/u' ? true : e.op === '/u' || e.op === '%u';
         let a = this.expr(e.a, p);
         if (uns) a = `(${intName(e.w, true)})${this.expr(e.a, 14)}`;
-        else if ((e.op === '+' || e.op === '-') && ((e.a.k === 'addr' && e.a.str === undefined && !e.a.func && e.a.name) || e.a.k === 'saddr')) a = `(uint8_t *)${this.expr(e.a, 14)}`;
+        else if ((e.op === '+' || e.op === '-') && ((e.a.k === 'addr' && e.a.str === undefined && !e.a.func && e.a.name && !e.a.name.includes('+')) || e.a.k === 'saddr')) a = `(uint8_t *)${this.expr(e.a, 14)}`;
         const b = this.expr(e.b, p + 1);
         return wrap(`${a} ${op} ${b}`, p);
       }
@@ -138,6 +138,8 @@ export class Printer {
       if (this.c.symSize(addr.a) === w) return addr.name;
       return wrap(`*(${T} *)&${addr.name}`, 14);
     }
+    // a load through an import's GOT slot: the slot holds &name
+    if (addr.k === 'load' && addr.addr.k === 'addr' && addr.addr.name?.startsWith('[')) return addr.addr.name.slice(1, -1);
     if (addr.k === 'saddr') {
       const sw = this.c.slotWidth(addr.off);
       const n = this.c.slotName(addr.off);
@@ -148,6 +150,11 @@ export class Printer {
       const k = s.off / w;
       const ix = s.index ? (k ? `${this.expr(s.index, 12)} + ${num(k)}` : this.expr(s.index)) : num(k);
       return `((${T} *)&${s.base.name})[${ix}]`;
+    }
+    if (s.base && s.base.k === 'saddr' && s.index && s.scale === w && w <= 8) {
+      const n = this.c.slotName(s.base.off + (s.off % w === 0 ? 0 : s.off));
+      const k = s.off % w === 0 ? s.off / w : 0;
+      return `((${T} *)&${n})[${k ? `${this.expr(s.index, 12)} + ${num(k)}` : this.expr(s.index)}]`;
     }
     if (s.base && (s.base.k === 'var' || s.base.k === 'slot')) {
       const t = this.varType(s.base);
@@ -181,7 +188,15 @@ export class Printer {
       case 'setv': {
         const sw = this.c.slotWidth(s.off);
         const n = this.c.slotName(s.off);
-        return [sw === s.w || sw === undefined ? `${n} = ${this.expr(s.e, 2)};` : `*(${intName(s.w, s.w === 1)} *)&${n} = ${this.expr(s.e, 2)};`];
+        if (sw === s.w || sw === undefined) {
+          const e = s.e;
+          if (e.k === 'bin' && e.a.k === 'slot' && e.a.off === s.off && e.a.w === s.w && !e.op.endsWith('u')) {
+            if ((e.op === '+' || e.op === '-') && e.b.k === 'const' && e.b.v === 1) return [`${n}${e.op}${e.op};`];
+            return [`${n} ${e.op}= ${this.expr(e.b, 2)};`];
+          }
+          return [`${n} = ${this.expr(s.e, 2)};`];
+        }
+        return [`*(${intName(s.w, s.w === 1)} *)&${n} = ${this.expr(s.e, 2)};`];
       }
       case 'store': return [`${this.lvalue(s.addr, s.w)} = ${this.expr(s.e, 2)};`];
       case 'expr': return [`${this.expr(s.e)};`];

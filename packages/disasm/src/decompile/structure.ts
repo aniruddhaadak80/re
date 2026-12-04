@@ -243,7 +243,7 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
     for (const x of body) for (const s of nodes.get(x)!.succ) if (!body.has(s)) counts.set(s, (counts.get(s) ?? 0) + 1);
     if (!counts.size) return undefined;
     const hn = nodes.get(h)!;
-    if (hn.kind === 'cond') { const out = hn.succ.filter((s) => !body.has(s)); if (out.length === 1 && !dup(out[0]!)) return out[0]; }
+    if (hn.kind === 'cond') { const out = hn.succ.filter((s) => !body.has(s)); if (out.length === 1) return out[0]; }
     let best: number | undefined, bestScore = -Infinity;
     for (const [s, c] of counts) {
       const score = (dup(s) ? 0 : 1000) + c * 10 - (rpoIdx.get(s) ?? 0) / 1e6;
@@ -306,6 +306,8 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
       }
       // a duplicated tail is inlined into each branch, never used as the join
       if (j !== undefined && dup(j)) j = undefined;
+      // joining at the loop exit: each branch says break itself, so "if (c) break;" can become the loop condition
+      if (j !== undefined && ctx.brk !== undefined && j === ctx.brk && ctx.loopHead !== undefined) j = undefined;
       const follow = j ?? ctx.follow;
       if (ctx.depth >= maxDepth) {
         if (n.kind === 'cond') {
@@ -457,6 +459,8 @@ function rewrite(list: SAst[], empty: (id: number) => boolean, terminal: (id: nu
       if (th.length === 0 && el) { th = el; el = undefined; c = notC(c); }
       if (th.length === 0 && !el) continue; // conditions are side effect free
       const lt = lastReal(th);
+      // if (c) { ...long... } else { break; }  ->  if (!c) break; ...
+      if (el && el.length === 1 && (el[0]!.k === 'break' || el[0]!.k === 'continue' || el[0]!.k === 'goto') && th.length > 1) { out.push({ k: 'if', c: notC(c), then: el }); out.push(...th); continue; }
       if (el && lt && isJump(lt, terminal)) { out.push({ k: 'if', c, then: th }); out.push(...el); continue; }
       const le = el ? lastReal(el) : undefined;
       if (el && le && isJump(le, terminal)) { out.push({ k: 'if', c: notC(c), then: el }); out.push(...th); continue; }

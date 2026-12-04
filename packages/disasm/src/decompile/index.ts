@@ -264,6 +264,7 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     }
   };
   emitList(st.ast, 1);
+  forLoops(lines);
   if (!sres.returnsValue && !isMain && lines.length && lines[lines.length - 1]!.text === '  return;') lines.pop();
 
   // ----- signature and declarations -----
@@ -301,6 +302,32 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     stats: { ...st.stats, blocks: af.blocks.length, instructions: af.insnCount, folded: sres.folded, truncated },
     notes,
   };
+}
+
+/** X = INIT; while (C) { ...; X++; }  ->  for (X = INIT; C; X++) { ... } (text level, conservative) */
+function forLoops(lines: DecompiledLine[]): void {
+  const ind = (l: string) => l.length - l.trimStart().length;
+  for (let i = 1; i < lines.length; i++) {
+    const w = /^while \((.+)\) \{$/.exec(lines[i]!.text.trim());
+    if (!w || w[1] === 'true') continue;
+    const init = /^([A-Za-z_]\w*) = (.+);$/.exec(lines[i - 1]!.text.trim());
+    if (!init || ind(lines[i - 1]!.text) !== ind(lines[i]!.text)) continue;
+    const X = init[1]!;
+    if (!new RegExp(`\\b${X}\\b`).test(w[1]!)) continue;
+    const base = ind(lines[i]!.text);
+    let end = -1;
+    for (let k = i + 1; k < lines.length; k++) { const t = lines[k]!.text; if (ind(t) === base && t.trim() === '}') { end = k; break; } if (ind(t) <= base && t.trim()) break; }
+    if (end < 0) continue;
+    const stepL = lines[end - 1]!;
+    const step = new RegExp(`^${X}(\\+\\+|--| [+-]= .+);$`).exec(stepL.text.trim());
+    if (!step || ind(stepL.text) !== base + 2) continue;
+    const body = lines.slice(i + 1, end - 1);
+    if (body.some((l) => /\bcontinue;/.test(l.text) || /^\s*L_[0-9a-f]+:/.test(l.text))) continue;
+    const head = lines[i]!;
+    lines.splice(end - 1, 1);
+    lines.splice(i - 1, 2, { text: ' '.repeat(base) + `for (${X} = ${init[2]}; ${w[1]}; ${stepL.text.trim().slice(0, -1)}) {`, ...(head.addr ? { addr: head.addr } : lines[i - 1]!.addr ? { addr: lines[i - 1]!.addr! } : {}) });
+    i--;
+  }
 }
 
 function readCount(lb: LBlock[], name: string, skip: Stmt): number {
