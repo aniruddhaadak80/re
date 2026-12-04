@@ -134,7 +134,8 @@ export function parsePayload(input: Uint8Array, opts: PayloadOptions = {}): OtaP
     const keep = wantOps(name);
     if (keep) p.ops = [];
     pm.all(8).forEach((f, index) => {
-      const om = PbMsg.parse(f.bytes!, f.offset);
+      if (!f.bytes) return;
+      const om = PbMsg.parse(f.bytes, f.offset);
       const t = om.num(1) ?? 0;
       const type = OP_TYPES[t] ?? `TYPE_${t}`;
       if (SOURCE_OPS.has(t)) delta = true;

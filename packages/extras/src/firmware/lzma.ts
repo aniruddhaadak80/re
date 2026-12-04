@@ -11,7 +11,7 @@ class RangeDecoder {
   range = 0xffffffff;
   code = 0;
   pos: number;
-  constructor(private readonly b: Uint8Array, start: number, private readonly end: number) {
+  constructor(private readonly b: Uint8Array, start: number, readonly end: number) {
     if (start + 5 > end) throw new ParseError('LZMA stream too short', start);
     if (b[start] !== 0) throw new ParseError('LZMA range coder must start with a zero byte', start);
     this.pos = start + 1;
@@ -129,6 +129,7 @@ export function lzmaDecodeRaw(b: Uint8Array, start: number, end: number, lc: num
   const repLenDec = new LenDecoder();
   const pbMask = (1 << pb) - 1, lpMask = (1 << lp) - 1;
   let state = 0, rep0 = 0, rep1 = 0, rep2 = 0, rep3 = 0;
+  let ended = false;
   const grow = (need: number): void => {
     if (need <= out.length) return;
     if (need > maxOut) throw new ParseError(`LZMA output over the ${maxOut} byte cap`);
@@ -200,7 +201,7 @@ export function lzmaDecodeRaw(b: Uint8Array, start: number, end: number, lc: num
         }
         rep0 = dist;
       }
-      if (rep0 === 0xffffffff) break; // end marker
+      if (rep0 === 0xffffffff) { ended = true; break; } // end marker
       if (rep0 >= pos) throw new ParseError('LZMA match distance before the start of the output');
     }
     len += 2;
@@ -208,6 +209,8 @@ export function lzmaDecodeRaw(b: Uint8Array, start: number, end: number, lc: num
     grow(pos + n);
     for (let i = 0; i < n; i++, pos++) out[pos] = out[pos - rep0 - 1] as number;
   }
+  if (rc.pos > end) throw new ParseError('LZMA stream truncated');
+  if (size === null && !ended) throw new ParseError(`LZMA output over the ${maxOut} byte cap`);
   if (size !== null && pos !== size) throw new ParseError(`LZMA stream ended after ${pos} of ${size} bytes`);
   return out.subarray(0, pos);
 }
