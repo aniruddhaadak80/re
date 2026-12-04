@@ -103,8 +103,8 @@ export function parseAndroidBoot(b: Uint8Array): BootImageFull {
       const total = parts.reduce((n, x) => n + x.length, 0);
       const cat = new Uint8Array(total); let o = 0; for (const x of parts) { cat.set(x, o); o += x.length; }
       const s1 = sha1(cat);
-      if (stored.startsWith(s1) && /^0*$/.test(stored.slice(40))) r.id = { stored: s1, algorithm: 'sha1', matches: true };
-      else { const s2 = sha256(cat); r.id = stored === s2 ? { stored, algorithm: 'sha256', matches: true } : { stored: stored.replace(/(00)+$/, ''), algorithm: 'sha1', matches: false }; }
+      if (stored.startsWith(s1) && !/[^0]/.test(stored.slice(40))) r.id = { stored: s1, algorithm: 'sha1', matches: true };
+      else { const s2 = sha256(cat); r.id = stored === s2 ? { stored, algorithm: 'sha256', matches: true } : { stored: trimZeroBytes(stored), algorithm: 'sha1', matches: false }; }
     }
   }
   finishBoot(b, r);
@@ -150,7 +150,7 @@ export function parseVendorBoot(b: Uint8Array): VendorBootImage {
         const e = tOff + i * te;
         const bid: string[] = [];
         for (let k = 0; k < 16; k++) bid.push(v.u32(e + 44 + k * 4).toString(16));
-        entries.push({ size: v.u32(e), offset: r.vendorRamdisk.offset + v.u32(e + 4), type: VR_TYPES[v.u32(e + 8)] ?? String(v.u32(e + 8)), name: v.cstr(e + 12, 32), boardId: bid.join(',').replace(/(,0)+$/, '') });
+        entries.push({ size: v.u32(e), offset: r.vendorRamdisk.offset + v.u32(e + 4), type: VR_TYPES[v.u32(e + 8)] ?? String(v.u32(e + 8)), name: v.cstr(e + 12, 32), boardId: trimZeroIds(bid) });
       }
     }
     r.ramdiskTable = { offset: tOff, size: ts, entries };
@@ -498,3 +498,17 @@ export function dtTableTree(b: Uint8Array, off = 0): FwNode {
 }
 
 export function vbmetaTree(b: Uint8Array): FwNode { const m = parseVbmeta(b, 0); return vbmetaNode(m, 'vbmeta image'); }
+
+/** Drops trailing zero bytes from a hex digest (a loop, not a regex, so input length never matters). */
+function trimZeroBytes(hex: string): string {
+  let e = hex.length - (hex.length % 2);
+  while (e >= 2 && hex[e - 1] === '0' && hex[e - 2] === '0') e -= 2;
+  return hex.slice(0, e);
+}
+
+/** Board id words without the trailing zero words (keeps the first word). */
+function trimZeroIds(ids: string[]): string {
+  let e = ids.length;
+  while (e > 1 && ids[e - 1] === '0') e--;
+  return ids.slice(0, e).join(',');
+}
