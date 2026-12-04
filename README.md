@@ -47,8 +47,8 @@ RevLens is inspired by [REA, Reverse Engineer Anything](https://github.com/morlu
 
 | Area | Formats | What you get | Package |
 | --- | --- | --- | --- |
-| Triage, any file | ELF, PE, Mach-O, WASM, ZIP, JAR, APK, CRX, XPI, VSIX, npm tgz, ASAR, JS bundles, source maps | format, hashes (MD5, SHA, TLSH, CTPH), sections and entropy, imports with imphash, hardening, packers, strings, secrets, endpoints, ATT&CK capabilities, yara-lite rules, SBOM, OSV lookups, diffs, claim checks | `@revlens/core` |
-| Native code | ELF, PE, Mach-O on x86, x86-64, AArch64, ARM, Thumb, Go pclntab | functions, control flow graphs, xrefs, call graph, call paths, byte and instruction search, readable pseudo code with `switch`, value flow to call arguments, jump tables, pointer tables and C++ vtable slots, function matching and diffs across builds | `@revlens/disasm` |
+| Triage, any file | ELF, PE, Mach-O, WASM, ZIP, JAR, APK, CRX, XPI, VSIX, npm tgz, ASAR, JS bundles, source maps | format, hashes (MD5, SHA, TLSH, CTPH), sections and entropy, imports with imphash, hardening, packers, strings, secrets, endpoints, ATT&CK capabilities, yara-lite rules with YARA-X syntax and the pe, elf, math and hash modules, SBOM, OSV lookups, diffs, claim checks | `@revlens/core` |
+| Native code | ELF, PE, Mach-O on x86, x86-64, AArch64, ARM, Thumb, Go pclntab | functions, control flow graphs, capability triage with capa format rules mapped to MITRE ATT&CK and MBC (with evidence addresses and SARIF), xrefs, call graph, call paths, byte and instruction search, readable pseudo code with `switch`, value flow to call arguments, jump tables, pointer tables and C++ vtable slots, function matching and diffs across builds | `@revlens/disasm` |
 | Android, Java, iOS | APK, DEX, JAR, class, IPA, IL2CPP metadata | manifest, signatures v1 to v3.1, smali matching baksmali, javap output, cross references, native libraries and JNI with RegisterNatives tables, IPA plist and entitlements, app frameworks, Android and iOS app graphs, member diffs between versions | `@revlens/mobile` |
 | Managed runtimes | .NET, Python pyc and PyInstaller, Lua and LuaJIT, BEAM, EVM | metadata and CIL, dis output for 3.7 to 3.13, PyInstaller extraction, luac listings, BEAM chunks, EVM selectors and proxies, P/Invoke to native export maps, .NET member diffs | `@revlens/managed` |
 | JavaScript and Electron | JS, bundles, source maps, ASAR, live pages, Node processes | beautify, deobfuscate, split bundles, endpoints, source recovery, Electron security audit, Playwright capture, scripted scenarios with assertions, capture compare with pixel diffs, WebMCP discovery, CDP targets, Node inspector | `@revlens/webrt` |
@@ -58,7 +58,7 @@ RevLens is inspired by [REA, Reverse Engineer Anything](https://github.com/morlu
 | External tools | radare2, rizin, Ghidra, jadx, apktool, ILSpy, Frida, gdb, lldb, objdump, binwalk, adb, IDA, Binary Ninja, Cutter | decompiled C, Java and C#, dynamic runs with consent, long lived r2, gdb, lldb and Frida sessions, names written back to Ghidra, IDA and radare2, doctor and client setup | `@revlens/bridges` |
 | One entry point | all of the above | `analyzeAll()` runs 36 analyzers into one report | `@revlens/engine` |
 
-Each area has a docs page: [disassembler](docs/disassembler.md), [mobile](docs/mobile.md), [managed runtimes](docs/managed-runtimes.md), [JavaScript and Electron](docs/javascript-and-electron.md), [network and data](docs/network-and-data.md), [extras](docs/extras.md), [Swift demangling](docs/swift-demangling.md), [Windows and Apple artifacts](docs/windows-and-apple-artifacts.md), [function matching and value flow](docs/function-matching-and-value-flow.md), [runtime scenarios and capture compare](docs/runtime-scenarios.md), [desktop apps and processes](docs/desktop.md), [bridges, doctor and setup](docs/bridges.md), [sessions and write-back](docs/sessions-and-write-back.md), [MCP tools reference](docs/mcp-tools.md) and [agent skills and plugins](docs/agent-skills-and-plugins.md).
+Each area has a docs page: [disassembler](docs/disassembler.md), [capability triage](docs/triage.md), [mobile](docs/mobile.md), [managed runtimes](docs/managed-runtimes.md), [JavaScript and Electron](docs/javascript-and-electron.md), [network and data](docs/network-and-data.md), [extras](docs/extras.md), [Swift demangling](docs/swift-demangling.md), [Windows and Apple artifacts](docs/windows-and-apple-artifacts.md), [function matching and value flow](docs/function-matching-and-value-flow.md), [runtime scenarios and capture compare](docs/runtime-scenarios.md), [desktop apps and processes](docs/desktop.md), [bridges, doctor and setup](docs/bridges.md), [sessions and write-back](docs/sessions-and-write-back.md), [MCP tools reference](docs/mcp-tools.md) and [agent skills and plugins](docs/agent-skills-and-plugins.md).
 
 ## Quick start
 
@@ -87,6 +87,7 @@ Open **[aniruddhaadak80.github.io/re](https://aniruddhaadak80.github.io/re/)** a
 ```bash
 npx revlens analyze ./app.elf                 # every analyzer, readable summary
 npx revlens decompile ./app.elf main          # pseudo code for one function
+npx revlens triage ./app.exe --sarif          # capabilities, ATT&CK and MBC, as SARIF
 npx revlens apk ./app.apk                     # manifest, signatures, DEX, findings
 npx revlens dotnet ./App.dll il "App.License::Check"
 npx revlens pyinstaller ./tool.exe list
@@ -147,7 +148,7 @@ The core runs 15 analyzers on every file, before the package analyzers. They run
 | `secrets` | text, or tagged strings for binaries | AWS, Google, GitHub, Slack, Stripe, OpenAI, Anthropic, npm, SendGrid and Twilio tokens, JWTs, private keys, high entropy secret assignments, always redacted |
 | `surface` | text, or strings for binaries | URLs and hosts, API paths, GraphQL operations, Electron IPC channels, feature flag keys, storage keys, plain HTTP endpoints |
 | `capa` | imports, strings, text | capabilities such as "inject into another process" or "read environment secrets", each mapped to MITRE ATT&CK |
-| `yara` | every byte | matches from the 13 rule starter pack plus your own rules in the yara-lite language |
+| `yara` | every byte | matches from the 13 rule starter pack plus your own rules in the yara-lite language (YARA and YARA-X syntax, `pe`, `elf`, `math` and `hash` modules) |
 
 Every file also gets MD5, SHA-1, SHA-256, a TLSH-like locality digest and a CTPH (ssdeep style) fuzzy hash, all computed in pure TypeScript.
 
@@ -449,9 +450,23 @@ flowchart LR
   classDef sky fill:#38BDF8,stroke:#0284C7,color:#0A0A0B
 ```
 
+## Capability triage in one minute
+
+`revlens triage` (MCP `disasm_triage`, the **Triage** tab in the web app) answers "what can this binary do?" the way [Mandiant capa](https://github.com/mandiant/capa) does, in pure TypeScript and in the browser. Rules match API calls, strings, constants, byte patterns, mnemonics, sections and characteristics such as loops, non-zero XOR, stack strings and PEB access, over instructions, basic blocks, functions and the whole file. Each capability maps to MITRE ATT&CK and MBC and lists the addresses and file offsets of its evidence.
+
+```text
+$ revlens triage samples/triage/capdemo-x64.exe
+capdemo-x64.exe  pe x86_64
+  check for debugger with API  [anti-analysis/anti-debugging/debugger-detection]  T1622 B0001
+      function 0x140001090 sub_140001090: api: IsDebuggerPresent @0x1400010b4 (file 0x4b4)
+  ...
+```
+
+79 starter rules ship with RevLens, and rules use the capa rule format, so you can add capa rules with `--rules rule.yml` or `--rules capa-rules/`. Output is text, JSON or SARIF 2.1.0. Details in [docs/triage.md](docs/triage.md).
+
 ## yara-lite in one minute
 
-RevLens includes a pure TypeScript engine for a practical subset of the YARA language. No native `yara` binary, no WASM blob. Rules you already have for strings and hex patterns usually work as they are.
+RevLens includes a pure TypeScript engine for the common YARA and YARA-X rule language. No native `yara` binary, no WASM blob. Rules you already have usually work as they are, including ones that use the `pe`, `elf`, `math` and `hash` modules.
 
 ```yara
 rule Go_Binary : lang
@@ -470,11 +485,12 @@ rule Go_Binary : lang
 
 That rule matches the real `esbuild.exe` with `$magic` at offset 9913344. Supported today:
 
-- **Strings:** text with `nocase`, `wide`, `ascii` and `fullword`, hex with `??` wildcards and `[n]` or `[n-m]` jumps, and regex with `i` and `s` flags.
-- **Conditions:** `and`, `or`, `not`, parentheses, `any of them`, `all of them`, `N of them`, `N of ($a*, $b)`, `#a > N`, `@a[i]`, `$a at N`, `$a in (N..M)`, `filesize`, `KB` and `MB`, `uint8`, `uint16`, `uint32` and their `be` forms, and `+ - * \ & |` arithmetic.
+- **Strings:** text with `nocase`, `wide`, `ascii`, `fullword`, `xor`, `base64`, `base64wide` and `private`; hex with `??` and nibble wildcards, `~` negation, `( AA | BB )` alternatives and `[n-m]` jumps; regex with `i` and `s` flags.
+- **Conditions:** the YARA condition language with its precedence: `any`, `all`, `none`, `N` and `N%` of a set (with `at` and `in`), `for ... of` and `for ... in` loops, `#a`, `@a[i]`, `!a[i]`, `$a at N`, `$a in (N..M)`, `filesize`, `entrypoint`, integer reads, `defined`, string operators, rule references, and `private` and `global` rules.
+- **Modules:** `import "pe"`, `"elf"`, `"math"`, `"hash"`, `"console"` and `"time"`, for example `pe.imports("kernel32.dll", "VirtualAlloc")`, `for any s in pe.sections : (s.name == ".text")` or `math.entropy(0, filesize) > 7`.
 - **Meta:** `severity` and `attack` in meta turn into the finding severity and its ATT&CK id.
 
-Not supported yet: modules such as `pe.` and `math.`, `for` loops, hex alternations, and private or global rule semantics. The full reference with tested examples is in [docs/rules.md](docs/rules.md).
+Anything yara-lite cannot run (other modules, `include`) is refused with an error that names the rule. The full reference with tested examples is in [docs/rules.md](docs/rules.md).
 
 ## SARIF in GitHub code scanning
 

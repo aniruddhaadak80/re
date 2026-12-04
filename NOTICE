@@ -20,5 +20,14 @@ Swift test data in samples/extras/swift/
   with Runtime Library Exception) and symbol names from Maccy 2.8.0 (https://github.com/p0deje/Maccy,
   MIT), each with the output of swift-demangle 6.0.3.
 
+Capability rule format in packages/disasm/src/triage/
+
+  The capability triage engine reads rules in the rule format documented by Mandiant capa
+  (https://github.com/mandiant/capa and https://github.com/mandiant/capa-rules, Apache License 2.0),
+  so capa rules can be loaded as they are. The parser, the matching engine and the starter rule pack
+  (packages/disasm/src/triage/pack.ts) were written for RevLens; no capa code or rules are included.
+  MITRE ATT&CK technique ids and Malware Behavior Catalog (MBC, https://github.com/MBCProject) ids are
+  used as references only. RevLens is not affiliated with Mandiant, Google, MITRE or the MBC project.
+
 Sample files in samples/ come from public projects and keep their original licenses; see the
 SOURCES.md file next to each set.

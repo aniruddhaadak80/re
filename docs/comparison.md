@@ -55,7 +55,8 @@ We built it from each project's README and docs as of 2026-11-11. Projects move 
 | Runtime hooking and debugging | Frida, gdb and lldb sessions by bridge, needs consent | Yes | No | Debugger support | Partial | No |
 | Process, installed app and native UI inspection | Yes, Linux, macOS and Windows | Yes | No | No | No | No |
 | Live website capture | Playwright scenarios with assertions, capture compare, WebMCP discovery, opt in | Yes | No | No | No | No |
-| SBOM, OSV lookup, yara-lite rules | Yes | Partial | No | No | No | No |
+| SBOM, OSV lookup, yara-lite rules (YARA-X syntax, pe and elf modules) | Yes | Partial | No | No | No | No |
+| Capability triage over disassembly (capa format rules, ATT&CK and MBC, evidence addresses, SARIF) | Yes, in the browser too | Not documented | No | No | No | No |
 | SARIF for code scanning, release diffs | Yes | Partial | No | No | No | No |
 | Claim checks against bytes and an evidence ledger | Yes | Yes, evidence first | No | No | No | No |
 | MCP over stdio and HTTP | Yes | Yes | Yes | Yes | Yes | Yes |
@@ -106,6 +107,6 @@ RevLens is inspired by [REA, Reverse Engineer Anything](https://github.com/morlu
 ## Other projects worth knowing
 
 - [reverify](https://github.com/2akouwu/reverify): a Python "propose, then verify" gate for native binaries. Our `verify_claim` follows the same idea.
-- [Mandiant capa](https://github.com/mandiant/capa): the real capability detector. Our capa-lite is a lighter cousin.
+- [Mandiant capa](https://github.com/mandiant/capa): the reference capability detector. RevLens triage reads capa's rule format and ships its own 79 rule starter pack; capa has a far larger rule set (capa-rules), dynamic analysis from sandbox traces, and more feature types (.NET, COM, properties). Load capa-rules into RevLens with `revlens triage file --rules capa-rules/` to get much closer.
 - [webcrack](https://github.com/j4k0xb/webcrack): deobfuscates and unpacks JavaScript bundles.
 - [jshookmcp](https://github.com/vmoranv/jshookmcp): a very broad web and JavaScript runtime MCP server (AGPL-3.0).

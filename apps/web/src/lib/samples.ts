@@ -2,6 +2,7 @@ export interface Sample { id: string; file: string; label: string; kind: string;
 
 export const SAMPLES: Sample[] = [
   { id: 'elf', file: 'ls-linux.elf', label: 'ls (Linux ELF)', kind: 'ELF', note: 'The real ls binary from a Linux system: sections, imports, hardening.' },
+  { id: 'capdemo', file: 'triage/capdemo-x64.exe', label: 'capdemo.exe (Windows PE)', kind: 'PE', note: 'A harmless test program that uses debugger checks, registry reads, XOR, CRC32 and a stack string: see its capabilities in the Triage tab.' },
   { id: 'react-dom', file: 'react-dom.production.min.js', label: 'react-dom 18.3.1', kind: 'Bundle', note: 'A production React DOM bundle: version detection and SBOM.' },
   { id: 'jquery', file: 'jquery.min.js', label: 'jquery.min.js', kind: 'Bundle', note: 'Minified jQuery with its license banner.' },
   { id: 'jquery-map', file: 'jquery.min.map', label: 'jquery.min.map', kind: 'Source map', note: 'A source map: recovered source tree and coverage.' },

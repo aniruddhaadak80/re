@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Capability triage card** (`@revlens/disasm`, backlog #5). A capa style rule engine in pure TypeScript: rules match API calls, imports and exports, strings (exact, substring, regex), byte patterns at referenced data, numbers, structure offsets, mnemonics, sections and characteristics (loop, tight loop, nzxor, stack string, PEB, fs and gs access, recursive call, indirect call, cross section flow, call $+5, embedded PE) over instruction, basic block, function and file scopes, with `and`, `or`, `not`, `optional`, `N or more`, `count(...)`, subscopes and `match` between rules. Every capability maps to MITRE ATT&CK and MBC and carries evidence addresses and file offsets.
+  - Rules use the capa rule format (YAML), so existing capa rules load as they are; unsupported features are reported per rule instead of failing the set.
+  - A starter pack of 79 rules written for RevLens: anti-debugging, anti-VM and timing checks, stack strings, packers, XOR, Base64, CRC32, FNV, MD5, SHA-1, SHA-256, AES and RC4, process creation, injection and hollowing, runtime linking and PEB walks, registry, autorun keys and persistence, files, discovery, screenshots, keylogging, clipboard, credentials, shadow copy deletion, sockets, DNS, HTTP, reverse shells, RWX memory and embedded PE files.
+  - Web app: a new **Triage** tab with the triage card (capability profile, ATT&CK matrix by tactic, MBC behaviors, capabilities with evidence links into the hex view), JSON and SARIF downloads, and a box to run your own capa rules in the browser.
+  - CLI `revlens triage <file> [--rules file-or-dir] [--no-builtin] [--filter s] [--json|--sarif] [--out path] [--fail-on-match]`, MCP tool `disasm_triage`, a `triage` analyzer in the combined report (`report.meta.triage`, capabilities with `techniques`, `mbc` and `scope`), and SARIF 2.1.0 output with one result per match.
+  - Real benign fixtures `samples/triage/capdemo-x64.exe`, `capdemo-x64.elf` and `capdemo-arm64.elf` built from C sources in `samples/triage/src/` (CC0) that call the APIs and use the code patterns the rules look for, so the tests run on compiled code without any malware in the repository.
+- **YARA-X compatible syntax in yara-lite.** `xor`, `xor(a-b)`, `base64`, `base64wide` and `private` string modifiers; regex `nocase`, `wide` and `fullword`; true nibble wildcards, `~` byte negation and nested `( AA | BB )` alternatives in hex strings; `none of`, `N% of`, `of ... at` and `of ... in`, `for ... of` and `for ... in` loops over ranges, lists and module arrays, `#a in (..)`, `!a[i]`, `defined`, `entrypoint`, `%`, `^`, `<<`, `>>`, `~` with YARA precedence, string operators (`contains`, `icontains`, `startswith`, `endswith`, `iequals`, `matches`), rule references, and `private` and `global` rules; `import "pe"`, `"elf"`, `"math"`, `"hash"`, `"console"` and `"time"` with the common module fields (`pe.imports`, `pe.sections`, `pe.entry_point`, `pe.imphash()`, `elf.sections`, `math.entropy`, `hash.sha256` and more).
+
 ### Security
 
 - Bump `cross-spawn` to 7.1.2 (pulled in by the MCP SDK) to fix GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, Windows command and argument injection when spawning batch files. `npm audit --omit=dev` is clean again.
@@ -13,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - Dependency refresh: GitHub Actions group (#21), production group (#22) and development group (#23).
+- yara-lite now refuses unknown string modifiers, unknown identifiers and unsupported modules with an error naming the rule, where it used to ignore them. Nibble wildcards such as `4?` now match only the free nibble instead of the whole byte. Reads past the end of the file (`uint32(filesize)`) are undefined, so comparisons with them are false, as in YARA.
 
 ## [1.0.0] - not tagged yet
 

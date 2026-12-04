@@ -49,7 +49,7 @@ const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const
 const wrap = <A,>(fn: (a: A) => Promise<ReturnType<typeof text>>) => async (a: A) => { try { return await fn(a); } catch (e) { return fail(e); } };
 
 const NEXT: Record<string, string> = {
-  elf: 'disasm_list_functions, disasm_pseudocode, disasm_xrefs', pe: 'disasm_list_functions, disasm_pseudocode, disasm_xrefs', macho: 'disasm_list_functions, disasm_pseudocode',
+  elf: 'disasm_triage, disasm_list_functions, disasm_pseudocode, disasm_xrefs', pe: 'disasm_triage, disasm_list_functions, disasm_pseudocode, disasm_xrefs', macho: 'disasm_triage, disasm_list_functions, disasm_pseudocode',
   'macho-fat': 'disasm_info, disasm_list_functions', dotnet: 'managed_dotnet_types, managed_dotnet_method_il, managed_dotnet_search',
   apk: 'mobile_manifest, mobile_dex_classes, mobile_dex_method, mobile_dex_xrefs', dex: 'mobile_dex_classes, mobile_dex_method', class: 'mobile_java_class', jar: 'mobile_dex_search, mobile_java_class',
   ipa: 'mobile_ipa_info, mobile_app_framework', js: 'web_js_deobfuscate, web_bundle_modules, web_js_endpoints', sourcemap: 'web_sourcemap_recover', asar: 'web_asar_list, web_electron_audit',
