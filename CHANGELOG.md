@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-Nothing yet.
+### Security
+
+- Bump `cross-spawn` to 7.1.2 (pulled in by the MCP SDK) to fix GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, Windows command and argument injection when spawning batch files. `npm audit --omit=dev` is clean again.
+
+### Changed
+
+- Dependency refresh: GitHub Actions group (#21), production group (#22) and development group (#23).
 
 ## [1.0.0] - not tagged yet
 
