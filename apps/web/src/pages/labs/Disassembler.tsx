@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Cpu, GitBranch, GitCompare, ListTree, Loader2, Search, SquareCode } from 'lucide-react';
 import { DropZone } from '../../components/DropZone';
-import { PageHeader } from '../../components/ui';
+import { CopyButton, PageHeader } from '../../components/ui';
 import { CfgView, type CfgBlock } from '../../components/CfgView';
 import { CodePanel, DataTable } from '../../components/ToolResult';
 import { forgetInWorker, loadInWorker, newId, toolInWorker } from '../../lib/engine';
@@ -18,6 +18,40 @@ interface FnDetail {
   blocks: CfgBlock[];
 }
 type View = 'pseudo' | 'graph' | 'listing';
+
+interface Decompiled {
+  engine: 'structured' | 'light';
+  code: string;
+  evidence?: { line: number; addr: string }[];
+  stats?: { gotos: number; loops: number; ifs: number; switches: number };
+  notes: string[];
+}
+
+/** Decompiled C with an optional address gutter: every line maps back to the instruction it came from. */
+function DecompiledPanel({ dec, showAddrs, onToggle }: { dec: Decompiled; showAddrs: boolean; onToggle: () => void }) {
+  const at = useMemo(() => new Map((dec.evidence ?? []).map((e) => [e.line, e.addr] as const)), [dec]);
+  const lines = useMemo(() => dec.code.split('\n'), [dec]);
+  const label = dec.engine === 'structured' ? 'structured C (RevLens decompiler)' : 'pseudo code (light lift)';
+  return (
+    <div className="min-w-0 rounded-xl border border-line bg-surface2/60">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-xs text-muted">
+        <span data-testid="decompile-engine">{label}{dec.stats ? `, ${dec.stats.loops} loops, ${dec.stats.ifs} ifs, ${dec.stats.switches} switches, ${dec.stats.gotos} gotos` : ''}</span>
+        <span className="flex items-center gap-2">
+          {dec.evidence && dec.evidence.length > 0 && (
+            <button type="button" className="rounded border border-line px-2 py-0.5 hover:text-fg" aria-pressed={showAddrs} onClick={onToggle} data-testid="toggle-addresses">{showAddrs ? 'Hide addresses' : 'Show addresses'}</button>
+          )}
+          <CopyButton text={dec.code} />
+        </span>
+      </div>
+      <pre className="max-h-[32rem] overflow-auto p-3 font-mono text-xs leading-5 text-fg" data-testid="pseudocode" aria-label="Decompiled code">
+        {lines.slice(0, 5000).map((l, i) => (
+          <div key={i}>{showAddrs && <span className="mr-3 inline-block w-24 select-none text-right text-muted">{at.get(i + 1) ?? ''}</span>}{l || ' '}</div>
+        ))}
+      </pre>
+      {dec.notes.length > 0 && <ul className="border-t border-line px-3 py-2 text-xs text-muted" data-testid="decompile-notes">{dec.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+    </div>
+  );
+}
 interface MatchSide { addr: string; name: string; insns: number }
 interface MatchResult {
   matched: number; identical: number; changed: number; unmatchedA: number; unmatchedB: number; byMethod: Record<string, number>;
@@ -91,7 +125,8 @@ export default function Disassembler() {
   const [filter, setFilter] = useState('');
   const [sel, setSel] = useState<Fn | null>(null);
   const [detail, setDetail] = useState<FnDetail | null>(null);
-  const [pseudo, setPseudo] = useState('');
+  const [dec, setDec] = useState<Decompiled | null>(null);
+  const [showAddrs, setShowAddrs] = useState(false);
   const [view, setView] = useState<View>('pseudo');
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
@@ -101,14 +136,14 @@ export default function Disassembler() {
     try {
       const [d, p] = await Promise.all([
         toolInWorker<FnDetail>(fileId, 'disasm_function', { function: f.addr, limit: 2000 }),
-        toolInWorker<{ pseudocode: string }>(fileId, 'disasm_pseudocode', { function: f.addr }),
+        toolInWorker<Decompiled>(fileId, 'disasm_decompile', { function: f.addr, evidence: true }),
       ]);
-      setDetail(d.result); setPseudo(p.result.pseudocode);
-    } catch (e) { setErr((e as Error).message); setDetail(null); setPseudo(''); } finally { setBusy(''); }
+      setDetail(d.result); setDec(p.result);
+    } catch (e) { setErr((e as Error).message); setDetail(null); setDec(null); } finally { setBusy(''); }
   };
 
   const openFile = async (name: string, bytes: Uint8Array | null, sample?: LabSample) => {
-    setInfo(null); setFns([]); setSel(null); setDetail(null); setPseudo(''); setErr('');
+    setInfo(null); setFns([]); setSel(null); setDetail(null); setDec(null); setErr('');
     const f = sample ? await loadSample(sample) : bytes ? await load(name, bytes) : null;
     if (!f) return;
     setBusy('Finding functions');
@@ -164,7 +199,7 @@ export default function Disassembler() {
         <div className="min-w-0 space-y-4">
           {busy && <div className="card flex items-center gap-2 p-4 text-sm text-muted"><Loader2 size={16} className="animate-spin text-ink" />{busy}</div>}
           {err && <div className="card p-4 text-sm text-red-500" role="alert">{err}</div>}
-          {!file && !busy && <div className="card p-8 text-center text-sm text-muted">Open a native binary or try a sample. Functions, a graph and pseudo code appear here.</div>}
+          {!file && !busy && <div className="card p-8 text-center text-sm text-muted">Open a native binary or try a sample. Functions, a graph and decompiled C appear here.</div>}
           {sel && detail && (
             <div className="card p-4" data-testid="function-view">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -172,13 +207,13 @@ export default function Disassembler() {
                 <p className="text-xs text-muted">{sel.addr}, {detail.summary.instructions} instructions, {detail.summary.blocks} blocks, complexity {detail.summary.cyclomaticComplexity}{detail.summary.loops ? `, ${detail.summary.loops} loops` : ''}</p>
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5" role="tablist" aria-label="Function view">
-                {([['pseudo', 'Pseudo code', SquareCode], ['graph', 'Graph', GitBranch], ['listing', 'Listing', ListTree]] as const).map(([id, label, I]) => (
+                {([['pseudo', 'Decompiled C', SquareCode], ['graph', 'Graph', GitBranch], ['listing', 'Listing', ListTree]] as const).map(([id, label, I]) => (
                   <button key={id} type="button" role="tab" aria-selected={view === id} data-testid={`view-${id}`} onClick={() => setView(id)}
                     className={cx('inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm transition', view === id ? 'border-accent/70 bg-accent/10 text-ink' : 'border-line text-muted hover:text-fg')}><I size={14} />{label}</button>
                 ))}
               </div>
               <div className="mt-4">
-                {view === 'pseudo' && <CodePanel text={pseudo} label="pseudo code (light lift)" testId="pseudocode" />}
+                {view === 'pseudo' && dec && <DecompiledPanel dec={dec} showAddrs={showAddrs} onToggle={() => setShowAddrs((v) => !v)} />}
                 {view === 'graph' && <CfgView blocks={detail.blocks} />}
                 {view === 'listing' && <CodePanel text={listing} label="disassembly" testId="listing" />}
               </div>

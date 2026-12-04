@@ -182,6 +182,8 @@ abstract class Base {
 interface X86Mem { w: number; seg?: string; base?: string; index?: string; scale: number; disp: number; rip: boolean }
 
 class X64 extends Base {
+  /** size of the current instruction's memory operand (iced omits "dword ptr" when a register gives the size) */
+  private memSize = 0;
   private parseMem(op: string): X86Mem | undefined {
     const b = op.indexOf('[');
     if (b < 0) return undefined;
@@ -189,7 +191,7 @@ class X64 extends Base {
     const sz = /^(\w+) ptr/.exec(pre);
     const seg = /(\w+):$/.exec(pre)?.[1];
     const inner = op.slice(b + 1, op.lastIndexOf(']')).replace(/\s+/g, '');
-    const m: X86Mem = { w: sz ? X86_SIZE[sz[1]!] ?? 0 : 0, ...(seg ? { seg } : {}), scale: 1, disp: 0, rip: false };
+    const m: X86Mem = { w: sz ? X86_SIZE[sz[1]!] ?? 0 : this.memSize, ...(seg ? { seg } : {}), scale: 1, disp: 0, rip: false };
     for (const t0 of inner.replace(/-/g, '+-').split('+')) {
       if (!t0) continue;
       if (t0.includes('*')) { const [r, s] = t0.split('*'); m.index = r; m.scale = Number(s) || 1; continue; }
@@ -286,6 +288,7 @@ class X64 extends Base {
   protected insn(ins: Insn, last: boolean, b: BasicBlock): void {
     const full = ins.mnemonic;
     const m = full.split(' ').pop()!;
+    this.memSize = ins.memSize && ins.memSize <= 8 ? ins.memSize : 0;
     const ops = splitOperands(ins.operands);
     const [d, s, t] = ops;
     const at = ins.address;
@@ -613,6 +616,7 @@ class A64 extends Base {
       return;
     }
     if (ins.memAddr !== undefined && (m === 'adrp' || m === 'adr' || ((m === 'add') && !this.isStackOp(s)))) { this.dst(ins, d, this.addrOf(ins, ins.memAddr)); return; }
+    if ((m === 'adrp' || m === 'adr') && parseImm(s) !== undefined) { this.dst(ins, d, this.addrOf(ins, parseImm(s)!)); return; }
     const two = (op: BinOp) => this.dst(ins, d, { k: 'bin', op, a: this.val(ins, s, W), b: this.operand2(ins, t, u, W), w: W });
     switch (m) {
       case 'mov': case 'movz': this.dst(ins, d, this.operand2(ins, s, t, W)); return;

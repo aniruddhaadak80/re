@@ -245,7 +245,7 @@ export class Ssa {
         if (this.rdAt(bi, si, this.opts.retReg).some((id) => this.defs[id]!.kind === 'set')) returnsValue = true;
       }));
       // a tail call to a function that returns something returns it too
-      for (const b of this.blocks) for (const s of b.stmts) if (s.k === 'tail' && s.e.k === 'call' && s.e.w !== -1 && (s.e.w > 0 || !s.e.name || !/^sub_/.test(s.e.name))) returnsValue = true;
+      for (const b of this.blocks) for (const s of b.stmts) if (s.k === 'tail' && s.e.k === 'call' && s.e.w > 0) returnsValue = true;
     }
     if (returnsValue) {
       this.blocks.forEach((b, bi) => b.stmts.forEach((s, si) => {

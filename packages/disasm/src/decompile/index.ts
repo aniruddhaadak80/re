@@ -99,7 +99,6 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
   for (const n of nodes) {
     if (n.kind !== 'switch') continue;
     const sb = byId.get(n.id)!;
-    if (bodyLen(sb) !== 0) continue;
     const preds = nodes.filter((x) => x.succ.includes(n.id));
     if (preds.length !== 1 || preds[0]!.kind !== 'cond') continue;
     const P = preds[0]!;
@@ -109,10 +108,11 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     const br = term(pb);
     if (br?.k !== 'br' || br.c.k !== 'cmp') continue;
     const D = P.succ.find((x) => x !== n.id)!;
+    const fuse = bodyLen(sb) === 0;
     // the switched value: the compared operand, with a constant bias folded back in
     let e = br.c.a, bias = 0;
     // a temporary that only held "value - bias" for the compare and the table index: use its definition
-    if (e.k === 'var') {
+    if (fuse && e.k === 'var') {
       const name = e.name;
       const di = pb.stmts.map((x, i) => ({ x, i })).reverse().find(({ x }) => x.k === 'set' && x.loc === name);
       if (di && di.x.k === 'set' && readCount(lb, name, br) === 0 && defCount(lb, name) === 1) { e = di.x.e; pb.stmts.splice(di.i, 1); }
@@ -120,6 +120,15 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
     if (e.k === 'bin' && e.op === '-' && e.b.k === 'const') { bias = e.b.v; e = e.a; }
     else if (e.k === 'bin' && e.op === '+' && e.b.k === 'const') { bias = -e.b.v; e = e.a; }
     else if (sw.bias) { e = simplify({ k: 'bin', op: '+', a: e, b: { k: 'const', v: sw.bias, w: 8 }, w: 8 }); bias = sw.bias; }
+    if (!fuse) {
+      // keep the range check as an if; switch on the compared value when the switch block does not change it
+      const vars = new Set<string>();
+      walkE(e, (x) => { if (x.k === 'var') vars.add(x.name); });
+      if (sb.stmts.some((x) => x.k === 'set' && vars.has(x.loc))) continue;
+      n.cases = (n.cases ?? []).map((c) => ({ vals: c.vals.map((v) => (typeof v === 'number' ? v + bias : v)), to: c.to }));
+      switchExpr.set(n.id, { e, bias: 0 });
+      continue;
+    }
     const cases = (n.cases ?? []).map((c) => ({ vals: c.vals.map((v) => (typeof v === 'number' ? v + bias : v)), to: c.to })).filter((c) => c.to !== D);
     cases.push({ vals: ['default'], to: D });
     P.kind = 'switch';
@@ -273,7 +282,7 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
   for (const [off] of [...slotW.entries()].sort((a, b) => a[0] - b[0])) {
     const n = slotName(off);
     if (!used.has(n)) continue;
-    locals.push({ name: n, type: typeName(types.get(n) ?? { w: slotW.get(off) || 8 }), storage: `stack ${off < 0 ? '-' : '+'}${hx(Math.abs(off))} from entry sp` });
+    locals.push({ name: n, type: typeName(types.get(n) ?? { w: slotW.get(off) || 8 }), storage: `[sp${off < 0 ? '-' : '+'}${hx(Math.abs(off))}] at entry` });
   }
   const header: DecompiledLine[] = [
     { text: `// ${af.name} @ ${hx(af.addr)}: ${af.insnCount} instructions, ${af.blocks.length} blocks; structured decompile (${arch}, ${abi.name})` },
