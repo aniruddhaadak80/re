@@ -78,3 +78,14 @@ These files are checked in because the tests read real binaries; their provenanc
 | `virt-arm64.elf` | `1b1206df1b5e177a33cb4dda8ac627accebac6f51ea6d91a246b6608c2bccee2` |
 | `virt-x64-stripped.elf` | `a1871499792831f198b9ab767b3242c761b102ae70ad2842f9bf838cd44bdbfe` |
 | `virt-x64.elf` | `12a6fed29260551285e510d47cd3e1d9c4a295bc36979f434992f076b0c6dd32` |
+
+## Patch diff fixtures
+
+Built by `src/build-patch.sh` with `zig cc` 0.17.1 (same toolchain and runtime licenses as above) from `src/patchsrv.c` (written for this repo, CC0), a small record parser in a vulnerable version 1 and a fixed version 2 (`-DPATCHED`): a bounds check before a `memcpy` into a 64 byte buffer, an off by one allocation fixed and `strcpy` replaced, an overflow guard and a larger element size for an array allocation, and `sprintf` replaced by `snprintf`. `patch-reference.json` holds the SHA-256 and function addresses of each file (pyelftools 0.33, macholib 1.16.4; the PE has no symbol table) and the expected ranking written from the source, through `src/make-patch-reference.py`.
+
+| Files | Target and flags | Used for |
+| --- | --- | --- |
+| patchsrv-v1-x64.elf, patchsrv-v2-x64.elf | x86_64-linux-gnu `-O1`; v2 adds `-fstack-protector-strong -D_FORTIFY_SOURCE=2`, full RELRO | ranking, hardening changes, SARIF |
+| patchsrv-v1-arm64.elf, patchsrv-v2-arm64.elf | aarch64-linux-gnu, same flags | AArch64 compare and branch forms |
+| patchsrv-v1-x64.exe, patchsrv-v2-x64.exe | x86_64-windows-gnu `-O1`, no symbols | ranking by code alone, gap pairing |
+| patchsrv-v1-arm64.macho, patchsrv-v2-arm64.macho | aarch64-macos `-O1`; v2 adds `-fstack-protector-strong` | Mach-O stubs and underscore names |

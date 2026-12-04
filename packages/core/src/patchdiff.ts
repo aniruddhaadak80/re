@@ -292,7 +292,7 @@ export function sideBySide(xa: { addr?: string; text: string }[], xb: { addr?: s
 // ---------------------------------------------------------------- signals
 
 function ev(side: 'a' | 'b', i: PatchInsn | PatchCallSite): PatchEvidence {
-  return 'text' in i ? { side, addr: i.addr, text: String(i.text).slice(0, 160) } : { side, addr: i.at, text: `call ${i.callee}(${i.args.join(', ')})`.slice(0, 160) };
+  return 'text' in i ? { side, addr: i.addr, text: `${String(i.text).slice(0, 160)}${i.callee && !String(i.text).includes(i.callee) ? `  ; ${String(i.callee).slice(0, 80)}` : ''}` } : { side, addr: i.at, text: `call ${i.callee}(${i.args.join(', ')})`.slice(0, 160) };
 }
 
 function callName(i: PatchInsn): string | undefined { return i.flow === 'call' || (i.flow === 'jump' && i.callee) ? i.callee : undefined; }
@@ -607,7 +607,7 @@ function rowsToText(rows: PatchRow[], width = 52): string[] {
 export function patchDiffToMarkdown(r: PatchDiffReport, opts: { details?: number } = {}): string {
   const L: string[] = [];
   const details = Math.max(0, Math.min(50, opts.details ?? 10));
-  L.push(`# RevLens patch diff: ${mdCell(r.a.name)} -> ${mdCell(r.b.name)}`, '', r.summary, '');
+  L.push(`# RevLens patch diff: ${mdCell(r.a.name)} -> ${mdCell(r.b.name)}`, '', mdCell(r.summary), '');
   L.push('| | Old | New |', '| --- | --- | --- |', `| File | ${mdCell(r.a.name)} | ${mdCell(r.b.name)} |`, `| Format | ${mdCell(r.a.format)} ${mdCell(r.a.arch)} | ${mdCell(r.b.format)} ${mdCell(r.b.arch)} |`,
     `| Size | ${r.a.size} | ${r.b.size} |`, `| SHA-256 | \`${mdCell(r.a.sha256)}\` | \`${mdCell(r.b.sha256)}\` |`, '');
   const t = r.totals;

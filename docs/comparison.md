@@ -37,6 +37,7 @@ We built it from each project's README and docs as of 2026-11-11. Projects move 
 | Demangling C++, Rust, MSVC | Yes | Yes | Yes | Yes | Yes | No |
 | Swift demangling | Yes, matches swift-demangle 6.0.3, nothing to install | Through a native helper | Through Ghidra | Through IDA | Through radare2 | No |
 | Value flow, jump tables, function matching across builds | Yes, built in | Partial | Through Ghidra | Through IDA | Through radare2 | No |
+| Security patch diff: changed functions ranked by security relevance, side by side diffs, SARIF | Yes, built in, heuristic ranking | Not documented | No; Ghidra itself has Version Tracking, not exposed | No; BinDiff and Diaphora run inside IDA, not exposed | No; radiff2 is a separate tool | No |
 | Windows registry, Prefetch, Jump Lists; Apple nibs, keyed archives, Assets.car | Yes | Partial | No | No | No | No |
 | Protobuf, OpenAPI and GraphQL contracts inside binaries | Yes | Partial | No | No | No | No |
 | Deep PE (resources, rich header, Authenticode check) | Yes | Yes | Partial | Partial | Partial | No |

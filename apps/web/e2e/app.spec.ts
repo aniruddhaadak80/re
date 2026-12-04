@@ -182,6 +182,27 @@ test('diff two samples', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('security patch diff of two native builds', async ({ page }) => {
+  const errors = watch(page);
+  await page.goto('diff');
+  await page.getByTestId('patch-demo').click();
+  await expect(page.getByTestId('diff-summary')).toContainText('Between patchsrv-v1-x64.elf and patchsrv-v2-x64.elf', { timeout: 30_000 });
+  await page.getByTestId('patch-run').click();
+  await expect(page.getByTestId('patch-summary')).toContainText('look first at', { timeout: 60_000 });
+  await expect(page.getByTestId('patch-ranked')).toContainText('parse_record');
+  await expect(page.getByTestId('patch-hardening')).toContainText('RELRO');
+  await page.getByTestId('patch-ranked').getByRole('button', { name: /parse_record/ }).click();
+  await expect(page.getByTestId('patch-signals')).toContainText('bounds-check-before-copy');
+  await expect(page.getByTestId('patch-rows')).toContainText('memcpy');
+  await page.getByRole('tab', { name: 'Pseudo code' }).click();
+  await expect(page.getByTestId('patch-rows')).toContainText('parse_record');
+  const dl = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'SARIF' }).click();
+  expect((await dl).suggestedFilename()).toBe('revlens-patchdiff.sarif');
+  await page.screenshot({ path: join(shots, 'patch-diff.png'), fullPage: true });
+  expect(errors).toEqual([]);
+});
+
 test('verify claims against the ELF sample', async ({ page }) => {
   const errors = watch(page);
   await page.goto('verify');
