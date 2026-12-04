@@ -52,6 +52,7 @@ We built it from each project's README and docs as of 2026-11-11. Projects move 
 | Electron ASAR and security audit | Yes | Yes | No | No | No | No |
 | PCAP, HAR, SQLite | Yes | Yes | No | No | No | No |
 | Firmware containers | Yes, scan and parse; binwalk by bridge | Yes, binwalk and unblob | No | No | Partial | No |
+| Android boot/AVB/OTA, UEFI and NVRAM, Image4, Qualcomm MBN, UBI without installing extractors | Yes, in the browser too, with digest, CRC and signature checks | Offline readers, needs binwalk or unblob for extraction | No | No | No | No |
 | Runtime hooking and debugging | Frida, gdb and lldb sessions by bridge, needs consent | Yes | No | Debugger support | Partial | No |
 | Process, installed app and native UI inspection | Yes, Linux, macOS and Windows | Yes | No | No | No | No |
 | Live website capture | Playwright scenarios with assertions, capture compare, WebMCP discovery, opt in | Yes | No | No | No | No |
