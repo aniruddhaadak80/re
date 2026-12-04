@@ -191,6 +191,7 @@ export function analyzeFlow(af: AnalyzedFunction, arch: Arch, opts: FlowOptions)
   // parameters: argument registers read while still holding their entry value
   const read = new Set<string>();
   for (const l of res.argReads.values()) for (const r of l) read.add(r);
+  for (const r of tracker.mayRead) read.add(r);
   let last = -1;
   opts.argRegs.forEach((r, i) => { if (read.has(r)) last = i; });
   res.params = opts.argRegs.slice(0, last + 1);
@@ -334,8 +335,22 @@ class Tracker {
     return TOP;
   }
 
+  /** argument registers read while holding their entry value on some path (seen during the fixpoint,
+   *  before a loop merge hides the entry value) */
+  readonly mayRead = new Set<string>();
+
   private noteReads(ins: Insn, st: State, ops: string[], res: FlowResult | undefined, skipFirst: boolean): void {
-    if (!res) return;
+    if (!res) {
+      const text = skipFirst ? ops.slice(1).join(',') : ops.join(',');
+      for (const r of this.opts.argRegs) {
+        if (this.mayRead.has(r)) continue;
+        const v = st.regs.get(r);
+        if (!v || v.t !== 'entry' || v.r !== r) continue;
+        const names = this.arch === 'x86_64' ? aliases64(r) : this.arch === 'arm64' ? ['x' + r.slice(1), 'w' + r.slice(1)] : [r];
+        if (names.some((n) => new RegExp('(^|[^a-z0-9])' + n + '($|[^a-z0-9])').test(text))) this.mayRead.add(r);
+      }
+      return;
+    }
     const out: string[] = [];
     const text = skipFirst ? ops.slice(1).join(',') : ops.join(',');
     for (const r of this.opts.argRegs) {

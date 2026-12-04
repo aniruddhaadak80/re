@@ -52,12 +52,23 @@ and the `_ZTV*` vtable symbols of the two `virt` builds.
 The cross version matching test also uses esbuild 0.23.1 (MIT, npm packages `@esbuild/linux-x64`
 and `@esbuild/darwin-arm64`), downloaded next to 0.24.0 by `packages/disasm/scripts/fetch-fixtures.mjs`.
 
+## Decompiler fixtures
+
+Built by `src/build-decomp.sh` with `zig cc` 0.17.1 (same toolchain and runtime licenses as above).
+
+| File | Source | Target and flags | Used for |
+| --- | --- | --- | --- |
+| decomp-x64.elf | `src/decomp.c` (written for this repo, CC0) | x86_64-linux-gnu, `-O2 -g0 -fPIE -pie` | structured decompiler: short circuits, floating point compares (`ucomisd`), struct fields, nested loops, SSE vector loops |
+| decomp-arm64.elf | `src/decomp.c` | aarch64-linux-gnu, `-O2 -g0` | the same on AArch64: `ccmp` chains, `fcmp`, NEON loops |
+
 ## SHA-256 of the committed binaries
 
 These files are checked in because the tests read real binaries; their provenance is listed above.
 
 | File | SHA-256 |
 | --- | --- |
+| `decomp-arm64.elf` | `2cb7dc181029e425892639119a490dc9795cb484202c1a85062e20ac21a0a2af` |
+| `decomp-x64.elf` | `a933fc37113acd124d6a40503609b5632bcb2964a926da680f085cfbe24e99e8` |
 | `hello-arm32.elf` | `b0fd45badbf305973095aa1f165fbea19e4d7f1b93335807b51854c8dfefc5ed` |
 | `hello-arm64.elf` | `d85e579aacba2e62aabeafc490e7cd66924dd301409ed5dd616c31e0b60ed95a` |
 | `hello-arm64.macho` | `e9c9e7b3e3b0a64f0b1ce493f194d776ea601aca351246acd2763c2995ff15b5` |

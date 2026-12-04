@@ -526,7 +526,8 @@ export class Ssa {
       for (const id of ids) { const s = this.defStmtAt(id); if (s && s.k === 'set' && s.w > w) w = s.w; }
       const prev = vars.get(name);
       const rw = readW.get(root);
-      if (rw && kind === 'local') w = Math.min(Math.max(w, 1), rw) || rw;
+      // a definition of unknown width (a call to a function without a prototype) takes the width it is read at
+      if (rw && kind === 'local') w = w > 0 ? Math.min(w, rw) : rw;
       vars.set(name, { w: Math.max(w, prev?.w ?? 0), kind, firstAt: firstAt(ids) });
     }
     const nameOf = (ids: number[] | undefined): string | undefined => (ids && ids.length ? webName.get(find(ids[0]!)) : undefined);

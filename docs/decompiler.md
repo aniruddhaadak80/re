@@ -94,9 +94,19 @@ And -O0 code reads like the source, with stack slots as typed locals (`switch-ar
 
 - Integer code only. Floating point and SIMD instructions stay as `__asm__("...")` statements, so
   vectorized loops show their scalar setup and remainder but not the vector body.
+- Floating point parameters and return values (`xmm0`, `d0`) are not part of signatures yet:
+  `double` arguments show as a `(void)` parameter list and are read as `xmm0` / `d0` in the body.
+- AArch64 gaps: NEON loads, stores and arithmetic stay as `__asm__`; inside those statements the
+  register names are the machine's (`v5.16b`, `x11`), not the C variables (`v5`), so read them as
+  assembly. `ccmp`/`ccmn` chains, `csel`/`cset`/`cinc` and `fcmp` are lifted.
 - 8 and 16 bit register writes are treated as full writes of the narrow value.
-- After `add`, `inc`, `dec` and shifts, signed and carry conditions use the sign of the result.
-  `cmp`, `test`, `sub` and logic operations are exact.
+- `cmp`, `test`, `sub` and logic operations are exact. After `add` the carry and overflow are
+  exact (`(uint32_t)(a + b) < a`), after `neg` too (`a != 0`, `a == INT_MIN`). After `inc`, `dec`
+  and shifts, signed conditions use the sign of the result. Carry chains (`adc`, `sbb`) and the
+  overflow of `imul` keep the instruction as `__cond_o(__flags_of("imul rax, rdx"))`.
+- Flags set on several paths and read once where they join (each `case` does `test r, r`, the
+  join does `cmovns`) become one boolean variable assigned on every path; flags read by several
+  different conditions get one boolean per condition.
 - No struct or array layout recovery: field accesses print as `*(int32_t *)(p + 8)`, stack arrays
   as `((int32_t *)&local_38)[i]`.
 - Division by multiplication with a magic constant is not reversed.
@@ -111,9 +121,11 @@ on the same addresses.
 ## Tests
 
 `packages/disasm/test/decompile.test.ts` checks facts taken from the C sources of the fixtures
-(string arguments, case values, operators, parameter types) and compares 30 functions with
-reviewed golden outputs in `packages/disasm/test/golden/decompile`. It also decompiles every
-function of 11 fixtures and checks balanced braces, a label for every goto, no leftover flags and
+(string arguments, case values, operators, parameter types) and compares 44 functions with
+reviewed golden outputs in `packages/disasm/test/golden/decompile`. `decomp-x64.elf` and
+`decomp-arm64.elf` (from `samples/disasm/src/decomp.c`) cover `&&`/`||` and `ccmp` chains, floating
+point compares, struct field offsets, nested loops and vector loops. It also decompiles every
+function of 13 fixtures and checks balanced braces, a label for every goto, no leftover flags and
 evidence addresses inside the function. `decompile-props.test.ts` uses fast-check to run random
 control flow graphs (reducible and not) through the structurer and an interpreter, comparing the
 trace of executed blocks and conditions with the original graph, and checks that expression

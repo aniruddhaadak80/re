@@ -366,6 +366,9 @@ export function structure(nodesIn: SNode[], entry: number, opts: StructureOption
   let res = rewrite(ast, empty, (id) => { const k = nodes.get(id)?.kind; return k === 'ret' || k === 'stop'; });
   const targets = new Set<number>();
   walk(res, (a) => { if (a.k === 'goto') targets.add(a.to); });
+  res = dropDead(filterLabels(res, targets));
+  targets.clear();
+  walk(res, (a) => { if (a.k === 'goto') targets.add(a.to); });
   res = filterLabels(res, targets);
   walk(res, (a) => { if (a.k === 'goto') stats.gotos++; if (a.k === 'label') stats.labels++; });
   return { ast: res, conds, merged, stats };
@@ -417,6 +420,24 @@ function filterLabels(list: SAst[], targets: Set<number>): SAst[] {
     else if (a.k === 'loop') out.push({ ...a, body: filterLabels(a.body, targets) });
     else if (a.k === 'switch') out.push({ ...a, cases: a.cases.map((c) => ({ ...c, body: filterLabels(c.body, targets) })) });
     else out.push(a);
+  }
+  return out;
+}
+
+/** statements after a goto, break or continue that no label makes reachable again */
+function dropDead(list: SAst[]): SAst[] {
+  const out: SAst[] = [];
+  let dead = false;
+  for (const a of list) {
+    let hasLabel = false;
+    walk([a], (x) => { if (x.k === 'label') hasLabel = true; });
+    if (dead && !hasLabel) continue;
+    dead = false;
+    if (a.k === 'if') out.push({ ...a, then: dropDead(a.then), ...(a.else ? { else: dropDead(a.else) } : {}) });
+    else if (a.k === 'loop') out.push({ ...a, body: dropDead(a.body) });
+    else if (a.k === 'switch') out.push({ ...a, cases: a.cases.map((c) => ({ ...c, body: dropDead(c.body) })) });
+    else out.push(a);
+    if (a.k === 'goto' || a.k === 'break' || a.k === 'continue') dead = true;
   }
   return out;
 }

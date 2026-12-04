@@ -652,6 +652,12 @@ class A64 extends Base {
       const mem = this.parseMem(ops, memIdx)!;
       const acc = this.access(ins, mem);
       const regs = pair ? [d, s] : [d];
+      // floating point and vector registers are not modelled: one asm statement for the whole access
+      if (regs.some((r) => r && /^[qdshbv]\d+/.test(r.trim()))) {
+        this.stmts.push({ k: 'asm', text: `${ins.mnemonic} ${ins.operands}`.trim(), at });
+        this.writeback(ins, mem);
+        return;
+      }
       // callee saved register spills and reloads
       if (acc.off !== undefined && regs.every((r) => r && A64_CALLEE_SAVED.test(canon('arm64', r) ?? '')) && (store ? this.isEntry || !this.isExitBlock : this.isExitBlock)) { this.writeback(ins, mem); return; }
       regs.forEach((r, i) => {
