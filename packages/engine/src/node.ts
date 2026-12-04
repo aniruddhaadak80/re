@@ -8,6 +8,7 @@ import * as disasm from '@revlens/disasm/node';
 import * as bridges from '@revlens/bridges/node';
 import * as extras from '@revlens/extras/node';
 import * as desktop from '@revlens/desktop/node';
+import * as explain from '@revlens/explain/node';
 import { analyzeAll, ALL_ANALYZERS, type EngineOptions } from './index.js';
 import type { Analyzer, Report } from '@revlens/core';
 
@@ -48,6 +49,7 @@ export const TOOL_GROUPS: ToolGroup[] = [
   { id: 'extras', npm: '@revlens/extras', title: 'Extras: demangling, deep PE, ELF, Mach-O, firmware and more', tools: extras.TOOLS as unknown as PackageTool[], commands: extras.CLI_COMMANDS as PackageCommand[] },
   { id: 'desktop', npm: '@revlens/desktop', title: 'Desktop apps, processes and UI trees', tools: desktop.TOOLS as unknown as PackageTool[], commands: desktop.CLI_COMMANDS as PackageCommand[] },
   { id: 'disasm', npm: '@revlens/disasm', title: 'Native code', tools: disasm.TOOLS as unknown as PackageTool[], commands: disasm.CLI_COMMANDS as PackageCommand[] },
+  { id: 'explain', npm: '@revlens/explain', title: 'Local LLM explanations with verified citations', tools: explain.TOOLS as unknown as PackageTool[], commands: explain.CLI_COMMANDS as PackageCommand[] },
   // bridges' own commands (doctor, setup, bridge) are top level CLI commands, see TOP_LEVEL_COMMANDS
   { id: 'bridges', npm: '@revlens/bridges', title: 'External tool bridges', tools: bridges.TOOLS as unknown as PackageTool[], commands: [] },
 ];
@@ -129,6 +131,11 @@ export const TOOL_EFFECTS: Record<string, { writes?: boolean; network?: boolean;
   x_ledger_unknown: { writes: true },
   x_ledger_verify: { writes: true },
   x_ledger_import: { writes: true },
+  // localhost model servers by default; writes only with namesOut or ledgerPath
+  explain_function: { network: true, writes: true },
+  explain_binary: { network: true, writes: true },
+  explain_verify: { writes: true },
+  explain_providers: { network: true },
 };
 
 /** Close every open bridge session (radare2, gdb, lldb, Frida). Hosts call this when they shut down. */

@@ -58,6 +58,7 @@ We built it from each project's README and docs as of 2026-11-11. Projects move 
 | SBOM, OSV lookup, yara-lite rules | Yes | Partial | No | No | No | No |
 | SARIF for code scanning, release diffs | Yes | Partial | No | No | No | No |
 | Claim checks against bytes and an evidence ledger | Yes | Yes, evidence first | No | No | No | No |
+| Built in local model explanations with every citation checked against the bytes, and an evidence-only fallback | Yes: Ollama, LM Studio, any OpenAI-compatible localhost server, or WebGPU in the browser; no key | No, the agent's own model explains from tool results | No | No | No | No |
 | MCP over stdio and HTTP | Yes | Yes | Yes | Yes | Yes | Yes |
 | Agent skill and plugins | Yes | Yes | No | Partial | No | No |
 

@@ -36,6 +36,7 @@ const GROUPS = [
   ['web', 'JavaScript, Electron, network and data', 'Bundles, source maps, ASAR, PCAP, HAR and SQLite, plus browser scenarios, capture comparison, WebMCP discovery, CDP targets, Playwright traces and the Node inspector.'],
   ['extras', 'Extras', 'Demanglers, raw bytes, checksec, Go and Rust facts, deep PE with Authenticode, ELF notes and unwind, kernel modules, Mach-O code signatures, firmware, GPU code, V8 and Hermes, model files, LNK, crash reports, the evidence ledger and the eval harness.'],
   ['desktop', 'Desktop apps, processes and UI trees', 'Running processes with modules, files and sockets, snapshot comparison, installed apps, native accessibility trees (AT-SPI, AX, UIA), property lists and .desktop files.'],
+  ['explain', 'Explain with a local model', 'Zero-key explanations and rename suggestions from Ollama, LM Studio or any OpenAI-compatible localhost server, every statement citing evidence and verified against the bytes.'],
   ['bridges', 'External tool bridges', 'radare2, rizin, Ghidra, jadx, apktool, ILSpy, Frida, gdb, lldb, objdump, binwalk, adb, IDA, Binary Ninja and Cutter when installed, with persistent sessions and names write-back.'],
 ];
 const known = new Set(GROUPS.map((g) => g[0]));

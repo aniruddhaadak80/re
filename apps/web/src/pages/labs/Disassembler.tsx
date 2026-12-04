@@ -5,6 +5,7 @@ import { DropZone } from '../../components/DropZone';
 import { PageHeader } from '../../components/ui';
 import { CfgView, type CfgBlock } from '../../components/CfgView';
 import { CodePanel, DataTable } from '../../components/ToolResult';
+import { ExplainPanel } from '../../components/ExplainPanel';
 import { forgetInWorker, loadInWorker, newId, toolInWorker } from '../../lib/engine';
 import { labBySlug, loadLabSample, MATCH_SAMPLES, type LabSample } from '../../lib/labs';
 import { useSeo } from '../../lib/seo';
@@ -190,6 +191,7 @@ export default function Disassembler() {
               )}
             </div>
           )}
+          {file && sel && detail && <ExplainPanel fileId={file.id} fn={sel} fileName={file.name} />}
           {file && info && <MatchPanel fileId={file.id} />}
         </div>
       </div>

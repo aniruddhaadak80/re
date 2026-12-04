@@ -28,6 +28,7 @@
     "@revlens/core": "1.0.0",
     "@revlens/desktop": "1.0.0",
     "@revlens/disasm": "1.0.0",
+    "@revlens/explain": "1.0.0",
     "@revlens/extras": "1.0.0",
     "@revlens/managed": "1.0.0",
     "@revlens/mobile": "1.0.0",

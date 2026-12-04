@@ -1,0 +1,52 @@
+{
+  "name": "@revlens/explain",
+  "version": "1.0.0",
+  "description": "RevLens explain: zero-key local LLM explanations of functions and binaries where every statement cites RevLens evidence (addresses, offsets, strings, imports), a verifier that checks each citation against the bytes, and rename suggestions as a revlens/names@1 file for write-back. Ollama, LM Studio, any OpenAI-compatible localhost server, optional BYOK, and an evidence-only explainer that needs no model.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test --import tsx test/*.test.ts"
+  },
+  "dependencies": {
+    "@revlens/core": "1.0.0",
+    "@revlens/disasm": "1.0.0",
+    "@revlens/extras": "1.0.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "keywords": [
+    "reverse-engineering",
+    "llm",
+    "ollama",
+    "lm-studio",
+    "webgpu",
+    "explain",
+    "evidence",
+    "citations",
+    "rename"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aniruddhaadak80/re.git",
+    "directory": "packages/explain"
+  },
+  "homepage": "https://aniruddhaadak80.github.io/re/"
+}

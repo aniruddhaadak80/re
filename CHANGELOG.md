@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `@revlens/explain`: zero-key "explain this function / file" with a local model, where every statement must cite RevLens evidence (addresses, file offsets, strings, imports, call sites, constants) and a verifier re-checks each citation against the bytes. Statements come back supported, partly supported or unsupported with the reasons (invented evidence ids, strings that are not in the file, APIs or addresses the evidence does not show, bytes that changed). Providers: Ollama, LM Studio and any OpenAI-compatible server on localhost, optional bring-your-own-key for a remote https endpoint (off by default, key from the environment only). Without a model, an evidence-only explainer answers with fully cited statements. Only evidence facts go into a prompt, never the file.
+- Rename suggestions from the model are accepted only for auto-named functions with cited evidence and come out as a `revlens/names@1` file for `bridge_ghidra_apply_names`, `bridge_ida_apply_names` and `bridge_r2_apply_names`. Supported statements can be recorded as byte-bound claims in the evidence ledger and unsupported ones as unknowns.
+- MCP tools `explain_function`, `explain_binary`, `explain_evidence`, `explain_verify` (check an explanation written by any model, including the agent's own) and `explain_providers`; CLI commands `revlens explain`, `revlens explain-verify` and `revlens explain-providers`.
+- Web app: **Explain with evidence** in the disassembler tool page, with evidence only, an opt-in in-browser model on WebGPU (Qwen2.5 Coder 0.5B or SmolLM2 360M through WebLLM, downloaded once and cached, removable) and a local server mode, a per-statement verdict view and a names file download. Browsers without WebGPU get a plain explanation and the other two modes.
+- Docs: [explain with a local model](docs/local-llm-explain.md).
+
 ### Security
 
 - Bump `cross-spawn` to 7.1.2 (pulled in by the MCP SDK) to fix GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, Windows command and argument injection when spawning batch files. `npm audit --omit=dev` is clean again.

@@ -26,6 +26,9 @@
       "path": "packages/desktop"
     },
     {
+      "path": "packages/explain"
+    },
+    {
       "path": "packages/engine"
     },
     {

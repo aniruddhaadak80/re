@@ -8,12 +8,19 @@ import { TOOLS as MANAGED_TOOLS } from '@revlens/managed';
 import { TOOLS as WEB_TOOLS } from '@revlens/webrt';
 import { TOOLS as MOBILE_TOOLS } from '@revlens/mobile';
 import { TOOLS as DISASM_TOOLS } from '@revlens/disasm';
+import { TOOLS as EXPLAIN_TOOLS } from '@revlens/explain';
 import capstoneWasmUrl from '@alexaltea/capstone-js/dist/capstone.wasm?url';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 
 interface BrowserTool { name: string; run: (input: any) => Promise<unknown> }
 const TOOLS = new Map<string, BrowserTool>();
 for (const t of [...MANAGED_TOOLS, ...WEB_TOOLS, ...MOBILE_TOOLS, ...DISASM_TOOLS] as unknown as BrowserTool[]) TOOLS.set(t.name, t);
+// explain tools never reach the network from the worker: models run in the page (WebGPU or a
+// localhost server) and the worker only builds evidence packs and verifies answers.
+for (const t of EXPLAIN_TOOLS as unknown as BrowserTool[]) {
+  if (t.name === 'explain_evidence' || t.name === 'explain_verify') TOOLS.set(t.name, t);
+  if (t.name === 'explain_function') TOOLS.set(t.name, { name: t.name, run: (i: Record<string, unknown>) => t.run({ ...i, provider: 'evidence-only', evidenceOnly: true, namesOut: undefined, ledgerPath: undefined }) });
+}
 
 // Capstone needs its wasm bytes in a worker; fetch them once from the bundled asset.
 let disasmReady: Promise<unknown> | null = null;
@@ -118,7 +125,7 @@ function cleanArgs(args: Record<string, unknown>): Record<string, unknown> {
   const out: [string, unknown][] = [];
   for (const [k, v] of Object.entries(args)) {
     if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
-    if (k === 'path' || k === 'outDir' || k === 'sourceMapPath' || k === 'binaryPath' || k === 'bytes' || k === 'base64' || k === 'bytesBase64') continue;
+    if (k === 'path' || k === 'outDir' || k === 'namesOut' || k === 'ledgerPath' || k === 'baseUrl' || k === 'provider' || k === 'sourceMapPath' || k === 'binaryPath' || k === 'bytes' || k === 'base64' || k === 'bytesBase64') continue;
     if (typeof v === 'string' ? v.length <= 1_000_000 : typeof v === 'number' || typeof v === 'boolean' || (Array.isArray(v) && v.length <= 64 && v.every((x) => typeof x === 'string'))) out.push([k, v]);
   }
   return Object.fromEntries(out);
@@ -131,7 +138,7 @@ function runTool(msg: Extract<WorkerRequest, { type: 'tool' }>): void {
     const tool = TOOLS.get(msg.tool)!;
     const t = performance.now();
     try {
-      if (msg.tool.startsWith('disasm_')) await ensureDisasm();
+      if (msg.tool.startsWith('disasm_') || msg.tool.startsWith('explain_')) await ensureDisasm();
       const input: Record<string, unknown> = { ...cleanArgs(msg.args), bytes };
       // two file tools (disasm_match_functions, disasm_compare_functions) name the second loaded file
       if (typeof input.secondFileId === 'string') {
