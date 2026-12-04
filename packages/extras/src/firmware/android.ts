@@ -167,7 +167,9 @@ export interface DtEntry { index: number; offset: number; size: number; id: numb
 export interface DtTable { totalSize: number; headerSize: number; entrySize: number; count: number; entriesOffset: number; pageSize: number; version: number; entries: DtEntry[] }
 
 export function describeDtb(b: Uint8Array, off: number): Pick<DtEntry, 'model' | 'compatible' | 'fragments' | 'targets'> {
-  const f = parseFdt(b, off, { maxNodes: 50000 });
+  // the FDT parser aligns tokens to absolute offsets, so an unaligned blob is parsed from a copy
+  const total = off + 8 <= b.length ? new View(b, false).u32(off + 4) : 0;
+  const f = off % 4 && total >= 40 && off + total <= b.length ? parseFdt(b.slice(off, off + total), 0, { maxNodes: 50000 }) : parseFdt(b, off, { maxNodes: 50000 });
   const frags = f.root.children.filter((c) => /^fragment@/.test(c.name));
   const targets = frags.map((c) => c.props['target-path']?.text ?? (c.props.target?.u32 ? `phandle ${hx(c.props.target.u32[0] ?? 0)}` : '?')).slice(0, 64);
   return { model: f.model, compatible: f.compatible, fragments: frags.length || undefined, targets: frags.length ? targets : undefined };
