@@ -2,7 +2,7 @@
 // serve-mcp are not counted), the top level bridge commands and every package command group.
 import { TOOL_GROUPS, TOP_LEVEL_COMMANDS } from '../packages/engine/dist/node.js';
 
-export const CORE_CLI_COMMANDS = ['analyze', 'diff', 'verify', 'rules', 'sbom', 'sarif', 'analyzers', 'tools', 'mcp'];
+export const CORE_CLI_COMMANDS = ['analyze', 'diff', 'verify', 'rules', 'sbom', 'sarif', 'analyzers', 'tools', 'mcp', 'eval'];
 export const CLI_COMMANDS_BY_GROUP = {
   core: CORE_CLI_COMMANDS,
   setup: TOP_LEVEL_COMMANDS.map((c) => c.name),

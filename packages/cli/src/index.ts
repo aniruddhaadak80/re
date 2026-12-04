@@ -31,7 +31,7 @@ const OPTIONS_HELP = `Options
   --no-recurse        Do not analyze archive members
   -h, --help  -v, --version`;
 
-const CORE_COMMANDS = new Set(['analyze', 'scan', 'diff', 'verify', 'rules', 'sbom', 'sarif', 'analyzers', 'tools', 'mcp', 'serve-mcp', 'help', ...TOP_LEVEL_COMMANDS.map((c) => c.name)]);
+const CORE_COMMANDS = new Set(['analyze', 'scan', 'diff', 'verify', 'rules', 'sbom', 'sarif', 'analyzers', 'tools', 'mcp', 'serve-mcp', 'eval', 'help', ...TOP_LEVEL_COMMANDS.map((c) => c.name)]);
 
 /** Argument text of a package usage line, without the leading "revlens" and command name. */
 function usageArgs(c: PackageCommand): string {
@@ -91,7 +91,7 @@ function fullHelp(): string {
 interface Args { _: string[]; flags: Record<string, string | boolean> }
 function parse(argv: string[]): Args {
   const a: Args = { _: [], flags: {} };
-  const valued = new Set(['out', 'rules', 'fail-on', 'max-strings', 'claim', 'packages', 'dir']);
+  const valued = new Set(['out', 'rules', 'fail-on', 'max-strings', 'claim', 'packages', 'dir', 'profile', 'max-tools', 'file', 'model', 'base-url', 'api-key-env', 'tasks', 'max-turns', 'root', 'agent']);
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i] as string;
     if (t === '-h') a.flags.help = true;
@@ -264,6 +264,7 @@ async function main(): Promise<number> {
       else for (const m of matches) console.log(`${C.gold!(m.rule)} ${C.dim!(m.tags.join(' '))}  ${m.meta.description ?? ''}\n${m.strings.slice(0, 4).map((s) => C.dim!(`    ${s.id} @${s.offset} ${s.snippet}`)).join('\n')}`);
       return f['fail-on-match'] && matches.length ? 2 : 0;
     }
+    case 'eval': return runEval(rest, f);
     case 'mcp': case 'serve-mcp': {
       const { httpOptionsFromArgv, startHttpServer } = await import('@revlens/mcp/http');
       const http = httpOptionsFromArgv(process.argv.slice(2));
@@ -311,6 +312,77 @@ async function main(): Promise<number> {
   const alias = flatAliases().get(cmd);
   if (alias) return alias.cmd.run(after);
   throw new Error(`unknown command "${cmd}". Run revlens --help`);
+}
+
+const EVAL_HELP = `revlens eval: the RevLens agent bench. Byte-grounded questions on the repository fixtures, for any MCP client or model.
+Run it from a clone of the repository (it reads samples/), or pass --root.
+
+  revlens eval tasks [--json]                      The questions, without answers
+  revlens eval score <answers.json> [--agent NAME] Grade answers: {"task-id": {"answer": "...", "offset": 123}}
+  revlens eval routing [--profile local|full] [--max-tools N]
+                                                   No model: is a tool that can answer advertised, and how big is the tool list
+  revlens eval run --model NAME [--base-url URL] [--profile local|full] [--max-tools N]
+                   [--tasks id,id] [--max-turns 12] [--api-key-env VAR]
+                                                   Drive an OpenAI compatible chat endpoint (default Ollama at
+                                                   http://127.0.0.1:11434/v1) through the MCP server and grade it
+
+Scoring: 1 for a correct answer that cites a file offset holding the evidence, 0.5 for a correct answer without
+valid evidence, 0 otherwise. --json prints the full report, --out writes it to a file.`;
+
+async function runEval(rest: string[], f: Args['flags']): Promise<number> {
+  const ev = await import('@revlens/mcp/eval');
+  const sub = rest[0];
+  const root = typeof f.root === 'string' ? f.root : undefined;
+  const profile = f.profile === 'full' || f.profile === 'local' ? f.profile : undefined;
+  if (f.profile !== undefined && !profile) throw new Error('--profile takes full or local');
+  const maxTools = typeof f['max-tools'] === 'string' ? Number(f['max-tools']) : undefined;
+  const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
+  const showScore = (s: import('@revlens/mcp/eval').BenchScore) => {
+    const L = [C.gold!(`${s.agent ?? 'answers'}: score ${s.score} (${s.correct}/${s.tasks} correct, ${s.grounded}/${s.tasks} correct and byte-grounded)`)];
+    for (const r of s.results) L.push(`  ${r.correct ? (r.grounded ? C.teal!('PASS    ') : C.gold!('UNCITED ')) : C.red!('FAIL    ')} ${r.id.padEnd(22)} ${C.dim!(r.note ?? `offset ${r.offsets[0]}`)}`);
+    return L.join('\n');
+  };
+  switch (sub) {
+    case 'tasks': {
+      const t = ev.publicBenchTasks();
+      if (f.json) { emit(JSON.stringify(t, null, 2), f); return 0; }
+      for (const x of t) console.log(`${C.gold!(x.id.padEnd(22))} ${C.dim!(x.file)}\n${' '.repeat(23)}${x.question}`);
+      console.log(C.dim!(`${t.length} tasks, ${ev.BENCH_VERSION}`));
+      return 0;
+    }
+    case 'score': {
+      const file = need(rest[1]);
+      const answers = JSON.parse(readFileSync(file, 'utf8')) as Record<string, import('@revlens/mcp/eval').BenchSubmission>;
+      const s = ev.gradeBench(answers, { root, agent: typeof f.agent === 'string' ? f.agent : undefined });
+      emit(f.json ? JSON.stringify(s, null, 2) : showScore(s), f);
+      return 0;
+    }
+    case 'routing': {
+      const r = await ev.runRouting({ profile: profile ?? 'local', maxTools, root });
+      if (f.json) { emit(JSON.stringify(r, null, 2), f); return 0; }
+      const L = [C.gold!(`profile ${r.profile}: ${r.initialTools} tools at start (${r.initialToolListChars.toLocaleString('en-US')} characters of tools/list), at most ${r.maxAdvertised} advertised`),
+        `routed a tool that can answer: ${pct(r.routedHitRate)}   answerable inside the budget: ${pct(r.answerableRate)}   reference score: ${r.reference.score}`];
+      for (const t of r.tasks) L.push(`  ${t.routedHit && t.answerable && t.grounded ? C.teal!('OK  ') : C.red!('MISS')} ${t.id.padEnd(22)} ${C.dim!(t.routed.join(', '))}${t.note ? C.red!(' ' + t.note) : ''}`);
+      emit(L.join('\n'), f);
+      return 0;
+    }
+    case 'run': {
+      if (typeof f.model !== 'string' || !f.model) throw new Error('give --model, for example --model qwen2.5:7b');
+      const keyVar = typeof f['api-key-env'] === 'string' ? f['api-key-env'] : 'REVLENS_EVAL_API_KEY';
+      const r = await ev.runModel({
+        baseUrl: typeof f['base-url'] === 'string' ? f['base-url'] : 'http://127.0.0.1:11434/v1',
+        model: f.model, apiKey: process.env[keyVar], profile: profile ?? 'local', maxTools, root,
+        maxTurns: typeof f['max-turns'] === 'string' ? Number(f['max-turns']) : undefined,
+        only: typeof f.tasks === 'string' ? f.tasks.split(',').map((x) => x.trim()).filter(Boolean) : undefined,
+        onTask: (t) => console.error(C.dim!(`${t.id}: ${t.turns} turns, ${t.toolCalls.length} tool calls, ${t.ms} ms${t.error ? ', error: ' + t.error : ''}`)),
+      });
+      emit(f.json ? JSON.stringify(r, null, 2) : `${showScore(r.score)}\n${C.dim!(`${r.profile} profile, ${r.initialTools} tools at start, ${r.initialToolListChars.toLocaleString('en-US')} characters of tools/list`)}`, f);
+      return 0;
+    }
+    default:
+      console.log(EVAL_HELP);
+      return sub && sub !== 'help' ? 1 : 0;
+  }
 }
 
 function need(v: string | undefined): string { if (!v) throw new Error('missing file argument'); return v; }

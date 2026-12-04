@@ -160,6 +160,6 @@ export const BENCH_TASKS: readonly BenchTask[] = [
     question: 'What is the Android package name of this APK?',
     answerType: 'exact', answer: 'org.rayg.streaktracker', ground: {}, refOffset: 820,
     expectTools: ['mobile_manifest', 'mobile_apk_report'], probe: { tool: 'mobile_manifest' },
-    reference: 'samples/mobile/reference/androguard.json; UTF-16LE string in the stored binary manifest at 820',
+    reference: 'Python zipfile: AndroidManifest.xml is stored uncompressed at 0 (2244 bytes); its UTF-16LE package string at 820',
   },
 ];
