@@ -6,6 +6,7 @@ export const SAMPLES: Sample[] = [
   { id: 'jquery', file: 'jquery.min.js', label: 'jquery.min.js', kind: 'Bundle', note: 'Minified jQuery with its license banner.' },
   { id: 'jquery-map', file: 'jquery.min.map', label: 'jquery.min.map', kind: 'Source map', note: 'A source map: recovered source tree and coverage.' },
   { id: 'left-pad', file: 'left-pad-1.3.0.tgz', label: 'left-pad 1.3.0', kind: 'npm', note: 'The npm tarball: members, package.json and install scripts.' },
+  { id: 'android-boot', file: 'firmware/boot-v4-avb.img', label: 'Android boot.img (AVB)', kind: 'Firmware', note: 'A boot image v4 with a verified boot footer signed by a public test key, unpacked in your browser.' },
   { id: 'suspicious', file: 'suspicious-demo.js', label: 'Suspicious demo', kind: 'Demo', note: 'Built in your browser: a fake cloud key, eval of base64, a reverse shell and a webhook.' },
 ];
 

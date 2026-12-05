@@ -28,6 +28,7 @@ const LAB_SAMPLES = {
   'webrt/obfuscated.js': 'webrt/obfuscated.js', 'webrt/bundle.prod.js': 'webrt/webpack-dist/bundle.prod.js', 'webrt/bundle.prod.js.map': 'webrt/webpack-dist/bundle.prod.js.map',
   'webrt/app.asar': 'webrt/electron/app.asar', 'webrt/dns_udp.pcap': 'webrt/dns_udp.pcap', 'webrt/chrome-34-google.pcap': 'webrt/chrome-34-google.pcap',
   'webrt/har-redirect.har': 'webrt/har-redirect.har', 'webrt/fixture.sqlite': 'webrt/fixture.sqlite',
+  'firmware/boot-v4-avb.img': 'extras/firmware/boot-v4-avb.img',
 };
 for (const [to, from] of Object.entries(LAB_SAMPLES)) {
   const src = join(repo, 'samples', from);

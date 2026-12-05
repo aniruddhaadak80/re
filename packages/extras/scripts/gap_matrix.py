@@ -106,9 +106,15 @@ add('MCP tools: web, browser, Electron, network', [
  ('inspect_sqlite_database', 'src/sqlite', 'webrt', 'C', 'C', 'read-only SQLite pages in TS'),
 ])
 add('MCP tools: firmware, GPU, models, Windows, signals', [
- ('extract_firmware', 'src/firmware', 'extras + bridges', 'P', 'P', 'x_firmware_scan carves with byte offsets, squashfs and cpio listing; binwalk bridge for full extraction'),
+ ('extract_firmware', 'src/firmware', 'extras + bridges', 'P', 'P', 'x_firmware_scan carves with byte offsets, squashfs, cpio and UBIFS listing; binwalk bridge for full extraction (rea also uses Binwalk/Unblob on Linux for generic extraction)'),
  ('inspect_firmware_regions', 'src/firmware', 'extras', 'C', 'C', 'uImage, FIT, TRX, UF2, DfuSe, ESP32, Android boot, UEFI volumes'),
  ('inspect_devicetree', 'src/firmware', 'extras', 'C', 'C', 'full FDT tree with typed props'),
+ ('inspect_uefi_firmware / extract_uefi_firmware', 'src/firmware (bundled UEFI tools)', 'extras', 'P', 'C', 'x_firmware_tree: volumes, FFS checksums, LZMA, LZMA+BCJ, EFI 1.1 and Tiano compressed sections expanded (rea docs list EFI standard compression as a gap), depex, PE32/TE, flash descriptor'),
+ ('inspect_uefi_nvram', 'src/firmware (bundled UEFI tools)', 'extras', 'M', 'C', 'VSS and AMI NVAR variables with Boot#### and Secure Boot state decoded'),
+ ('Android OTA payload.bin, vbmeta, boot/vendor_boot, DTBO (inspect_artifact)', 'docs/guides/firmware', 'extras', 'P', 'C', 'operation data hashes, AVB RSA signatures and hash descriptors are checked; rea documents these readers as not verifying signatures'),
+ ('Qualcomm MBN (inspect_artifact)', 'docs/guides/firmware', 'extras', 'M', 'C', 'MBN v3 to v7 hash table recomputed per segment and certificate chain decoded; rea documents its reader as header only'),
+ ('UBI images (inspect_artifact)', 'docs/guides/firmware', 'extras', 'M', 'C', 'EC/VID and static volume CRCs plus UBIFS superblock, master node and a file listing from the index tree; rea documents UBIFS contents as not decoded'),
+ ('Apple Image4 (IM4P, IM4M)', 'not listed in rea docs', 'extras', 'M', 'C', 'LZSS payload, manifest properties, digests and RSA signature checked'),
  ('hex records (Intel HEX, SREC)', 'src/firmware', 'extras', 'C', 'C', 'checksum per record, regions, optional binary image'),
  ('inspect_gpu_code_objects', 'src/gpu', 'extras', 'M', 'P', 'x_gpu_inspect: PTX, AMD HSA code objects and SPIR-V verified on real LLVM and glslang output; CUDA fatbin and cubin readers follow the documented layout but no nvcc output was available to verify them'),
  ('inspect_model_artifact', 'src/model', 'extras', 'M', 'C', 'x_model_inspect: GGUF metadata and tensors, safetensors header, with dtype size checks'),

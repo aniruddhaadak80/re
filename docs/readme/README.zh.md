@@ -16,7 +16,7 @@ RevLens 会给出你可以自己核对的证据来回答：字节偏移、虚拟
 
 - **浏览器里**，在 Web Worker 中运行。你的文件不会离开你的电脑。
 - **终端里**，通过 `npx revlens` 使用，可以输出 JSON、Markdown、HTML、SARIF 和 CycloneDX。
-- **智能体里**，作为 MCP 服务器运行（203 个 MCP 工具，117 个 CLI 命令），并附带给 Claude Code 和 Codex 用的现成技能和插件。
+- **智能体里**，作为 MCP 服务器运行（205 个 MCP 工具，119 个 CLI 命令），并附带给 Claude Code 和 Codex 用的现成技能和插件。
 
 如果你装了 Ghidra、radare2、jadx、ILSpy、Frida 或 gdb，RevLens 也能调用它们。`revlens doctor` 会告诉你缺了什么，以及怎么安装。
 

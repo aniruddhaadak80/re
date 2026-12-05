@@ -1,6 +1,6 @@
 # RevLens tool map
 
-Generated from the server by scripts/gen-tool-docs.mjs. 203 tools.
+Generated from the server by scripts/gen-tool-docs.mjs. 205 tools.
 
 ## Core triage and evidence
 
@@ -112,7 +112,7 @@ Generated from the server by scripts/gen-tool-docs.mjs. 203 tools.
 - `x_elf_unwind` (reads only): Function ranges from .eh_frame_hdr and .eh_frame FDEs (start, end, size, FDE and CIE offsets). Useful function boundaries for stripped binaries.
 - `x_kernel_module` (reads only): Linux kernel module (.ko) facts: modinfo, vermagic, dependencies, signature trailer, plus IKCONFIG kernel build config recovery from a kernel image.
 - `x_macho_inspect` (reads only): Mach-O load commands, UUID, build version, dylibs with @rpath resolution, rpaths, encryption info and code signature (code directories, cdhash, entitlements, CMS signer, hardened runtime).
-- `x_firmware_scan` (reads only): Find embedded images at any offset (binwalk style, headers validated): uImage, FIT/DTB, squashfs, cpio, UEFI volumes, TRX, UF2, Android boot and sparse, UBI, JFFS2, CramFS, ext, ELF, PEM, gzip, xz, zstd, lz4, lzma, bzip2
+- `x_firmware_scan` (reads only): Find embedded images at any offset (binwalk style, headers validated): uImage, FIT/DTB, squashfs, cpio, UEFI volumes, TRX, UF2, Android boot, vendor_boot, sparse, DTBO tables, AVB vbmeta and footers, OTA payloads, Image4
 - `x_firmware_parse` (reads only): Parse one firmware structure at an offset: uimage, fdt (device tree or FIT), ihex, srec, uf2, dfu, esp, android-boot, squashfs (with file listing), cpio, uefi (firmware volume and files), trx.
 - `x_v8_inspect` (reads only): JavaScript engine artifacts: V8 code cache and bytenode .jsc (magic, version hash, flag hash, source length, payload length), V8 startup snapshot blobs (version string), Hermes bytecode headers.
 - `x_gpu_inspect` (reads only): GPU code objects: CUDA fatbin entries (PTX or cubin, sm_ target, compression), cubin kernels, PTX entries, AMD HSA code objects (gfx target, kernels), SPIR-V (version, capabilities, entry points), clang offload bundles i
@@ -127,6 +127,8 @@ Generated from the server by scripts/gen-tool-docs.mjs. 203 tools.
 - `x_ledger_import` (writes files): Import an exported ledger after checking its schema and hash chain. Replaces the session ledger, or writes ledgerPath.
 - `x_eval_tasks` (reads only): Reverse engineering eval tasks with hidden ground truth on the RevLens sample fixtures. Answer them with any tools, then score with x_eval_score.
 - `x_eval_score` (reads only): Score answers to x_eval_tasks against ground truth verified with reference tools. Pass answers as {taskId: answer}.
+- `x_firmware_tree` (reads only): Zero-install firmware pack: detect and unpack Android boot.img v0-v4, vendor_boot, DTBO tables, vbmeta and AVB footers (signature, test key and hash checks), OTA payload.bin (or an OTA zip), UEFI images (flash regions, v
+- `x_firmware_pack` (reads only): Structured detail for one firmware pack format: android-boot, vendor-boot, dtbo, vbmeta, avb-footer, ota (partitions and paged install operations, optional data hash verification), uefi (paged NVRAM variables plus volume
 - `x_registry_hive` (reads only): Windows registry hive (regf: SYSTEM, SOFTWARE, SAM, NTUSER.DAT, UsrClass.dat, Amcache.hve, BCD). Without key: header (dirty flag, checksum), root and totals. With key: that key, its subkeys and decoded values. With recur
 - `x_prefetch` (reads only): Windows Prefetch (.pf) file, XP to 11, including Windows 10+ MAM (LZXPRESS Huffman) compressed files: executable, hash, run count, last 8 run times, loaded files, volumes with serials and directories.
 - `x_jump_list` (reads only): Windows Jump Lists: *.automaticDestinations-ms (DestList entries with path, pin state, access count, host, droid ids, and each embedded shell link) and *.customDestinations-ms (shell links by offset).

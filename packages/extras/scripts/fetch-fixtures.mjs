@@ -48,6 +48,12 @@ const jobs = [
   ['maccy-Maccy.macho', async () => unzipMember(await maccy(), 'Maccy.app/Contents/MacOS/Maccy')],
   // CardExample-Unity (MIT, https://github.com/rygo6/CardExample-Unity): a 1.2 MB Unity 5.5 asset bundle with 52 textures
   ['unity-cards.unity3d', async () => get('https://raw.githubusercontent.com/rygo6/CardExample-Unity/master/ExternalAssets/cards')],
+  // firmware pack: real OVMF builds (TianoCore EDK2, BSD-2-Clause-Patent) from the edk2-nightly project
+  ['OVMF.fd', async () => get('https://retrage.github.io/edk2-nightly/bin/RELEASEX64_OVMF.fd')],
+  ['OVMF_VARS.fd', async () => get('https://retrage.github.io/edk2-nightly/bin/RELEASEX64_OVMF_VARS.fd')],
+  // firmware pack: Qualcomm signed GPU zap shaders from linux-firmware (redistributable under LICENSE.qcom, not committed)
+  ['a630_zap.mbn', async () => get('https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/qcom/sdm845/a630_zap.mbn')],
+  ['a650_zap.mbn', async () => get('https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/qcom/sm8250/a650_zap.mbn')],
 ];
 let maccyZip;
 

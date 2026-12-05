@@ -676,6 +676,24 @@ export function scanFirmware(b: Uint8Array, opts: { maxHits?: number; start?: nu
         if (dict >= 4096 && (dict & (dict - 1)) === 0 && (usize === 0xffffffffffffffffn || usize < 1n << 34n)) hits.push({ offset: i, type: 'lzma', description: `LZMA data, dictionary ${dict}`, confidence: 'low' });
       } else if (c0 === 0x7f && c1 === 0x45 && c2 === 0x4c && c3 === 0x46 && (b[i + 4] === 1 || b[i + 4] === 2) && (b[i + 5] === 1 || b[i + 5] === 2) && b[i + 6] === 1) {
         hits.push({ offset: i, type: 'elf', description: `ELF ${b[i + 4] === 2 ? '64' : '32'}-bit ${b[i + 5] === 1 ? 'LSB' : 'MSB'}`, confidence: 'high' });
+      } else if (c0 === 0x43 && c1 === 0x72 && c2 === 0x41 && c3 === 0x55) {
+        const ver = be.has(i + 4, 16) ? be.u64n(i + 4) : 0, ms = be.has(i + 12, 8) ? be.u64n(i + 12) : 0;
+        if ((ver === 1 || ver === 2) && ms > 0 && ms < 64 << 20 && i + 20 + ms <= b.length) hits.push({ offset: i, type: 'ota-payload', description: `Android OTA payload v${ver}, manifest ${ms} bytes`, confidence: 'high' });
+      } else if (c0 === 0x56 && c1 === 0x4e && c2 === 0x44 && c3 === 0x52 && latin1(b.subarray(i, i + 8)) === 'VNDRBOOT') {
+        hits.push({ offset: i, type: 'android-vendor-boot', description: `Android vendor_boot v${v.has(i + 8, 4) ? v.u32(i + 8) : '?'}`, confidence: 'high' });
+      } else if (c0 === 0xd7 && c1 === 0xb7 && c2 === 0xab && c3 === 0x1e) {
+        const total = be.has(i + 4, 4) ? be.u32(i + 4) : 0, hs = be.has(i + 8, 4) ? be.u32(i + 8) : 0, n = be.has(i + 16, 4) ? be.u32(i + 16) : 0;
+        if (hs === 32 && n > 0 && n < 4096 && total <= b.length - i) { hits.push({ offset: i, type: 'android-dt-table', description: `DTB/DTBO table, ${n} entries, ${total} bytes`, size: total, confidence: 'high' }); skipUntil = i + total; }
+      } else if (c0 === 0x41 && c1 === 0x56 && c2 === 0x42 && (c3 === 0x30 || c3 === 0x66)) {
+        if (c3 === 0x30 && be.has(i, 256)) {
+          const auth = be.u64(i + 12), aux = be.u64(i + 20);
+          if (auth < 1n << 20n && aux < 1n << 24n && be.u32(i + 4) === 1) hits.push({ offset: i, type: 'avb-vbmeta', description: `AVB vbmeta, algorithm ${be.u32(i + 28)}, release "${be.cstr(i + 128, 48)}"`, size: 256 + Number(auth + aux), confidence: 'high' });
+        } else if (c3 === 0x66 && be.has(i, 64) && be.u32(i + 4) === 1) hits.push({ offset: i, type: 'avb-footer', description: `AVB footer, image ${be.u64(i + 12)} bytes, vbmeta at ${be.u64(i + 20)}`, size: 64, confidence: 'high' });
+      } else if (c0 === 0x16 && c1 === 0x04 && c2 === 0x49 && c3 === 0x4d && (b[i + 4] === 0x34) && [0x50, 0x4d, 0x52].includes(b[i + 5] as number)) {
+        // IM4P / IM4M / IMG4 tag string; the SEQUENCE header sits 2 to 6 bytes before it
+        for (let k = 2; k <= 6; k++) if (i - k >= 0 && b[i - k] === 0x30 && (k === 2 || (b[i - k + 1] as number) === 0x80 + k - 2)) { hits.push({ offset: i - k, type: 'img4', description: `Apple Image4 ${latin1(b.subarray(i + 2, i + 6))}`, confidence: 'medium' }); break; }
+      } else if (c0 === 0x31 && c1 === 0x18 && c2 === 0x10 && c3 === 0x06 && b[i + 20] === 6) {
+        hits.push({ offset: i, type: 'ubifs', description: `UBIFS superblock, LEB ${v.has(i + 36, 4) ? v.u32(i + 36) : '?'} bytes`, confidence: 'high' });
       } else if (c0 === 0x50 && c1 === 0x4b && c2 === 0x03 && c3 === 0x04) {
         hits.push({ offset: i, type: 'zip', description: 'ZIP local file header', confidence: 'medium' });
       } else if (c0 === 0x37 && c1 === 0x7a && c2 === 0xbc && c3 === 0xaf && b[i + 4] === 0x27 && b[i + 5] === 0x1c) {

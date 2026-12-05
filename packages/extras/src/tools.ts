@@ -13,6 +13,16 @@ import { elfNotes, elfInitializers, kernelModule, kernelConfig, elfDynamic } fro
 import { elfUnwind } from './elf/unwind.js';
 import { machoInfo, resolveDylibs, machoCodeSignature, machoSymbols } from './macho/machox.js';
 import { scanFirmware, parseUImage, parseFdt, parseIntelHex, parseSrec, parseUf2, parseDfu, parseEspImage, parseBootImage, parseSquashfs, parseCpio, parseUefiVolume, parseTrx } from './firmware/firmware.js';
+import { firmwarePack, flattenTree, detectFirmwarePack } from './firmware/tree.js';
+import { parseAndroidBoot, parseVendorBoot, parseDtTable, parseVbmeta, parseAvbFooter } from './firmware/android.js';
+import { parsePayload } from './firmware/payload.js';
+import { uefiTree } from './firmware/uefi.js';
+import { parseImg4 } from './firmware/img4.js';
+import { parseMbn } from './firmware/mbn.js';
+import { parseUbi, parseUbifs } from './firmware/ubi.js';
+import { lzmaDecompress } from './firmware/lzma.js';
+import { efiDecompress } from './firmware/tiano.js';
+import type { FwNode } from './firmware/fwtypes.js';
 import { inspectJsEngine } from './v8/v8.js';
 import { inspectGpu } from './gpu/gpu.js';
 import { inspectModel } from './model/model.js';
@@ -217,7 +227,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: 'x_firmware_scan',
-    description: 'Find embedded images at any offset (binwalk style, headers validated): uImage, FIT/DTB, squashfs, cpio, UEFI volumes, TRX, UF2, Android boot and sparse, UBI, JFFS2, CramFS, ext, ELF, PEM, gzip, xz, zstd, lz4, lzma, bzip2, zip, 7z.',
+    description: 'Find embedded images at any offset (binwalk style, headers validated): uImage, FIT/DTB, squashfs, cpio, UEFI volumes, TRX, UF2, Android boot, vendor_boot, sparse, DTBO tables, AVB vbmeta and footers, OTA payloads, Image4, UBI, UBIFS, JFFS2, CramFS, ext, ELF, PEM, gzip, xz, zstd, lz4, lzma, bzip2, zip, 7z.',
     inputSchema: { ...P, start: { type: 'number', description: 'Start offset', optional: true }, end: { type: 'number', description: 'End offset', optional: true }, ...LIMIT },
     async run(i) { const b = await inputBytes(i); const hits = scanFirmware(b, { start: num(i.start, 0), end: i.end !== undefined ? num(i.end, b.length) : undefined, maxHits: 20000 }); return page(hits, num(i.offset, 0), num(i.limit, 200)); },
   },
@@ -354,7 +364,63 @@ export const TOOLS: ToolDef[] = [
     inputSchema: { answers: { type: 'object', description: 'Map of task id to answer (string, number or list)' }, agent: { type: 'string', description: 'Label for the agent being scored', optional: true } },
     async run(i) { return scoreAnswers((i.answers ?? {}) as Record<string, unknown>, { agent: i.agent }); },
   },
+  {
+    name: 'x_firmware_tree',
+    description: 'Zero-install firmware pack: detect and unpack Android boot.img v0-v4, vendor_boot, DTBO tables, vbmeta and AVB footers (signature, test key and hash checks), OTA payload.bin (or an OTA zip), UEFI images (flash regions, volumes, FFS files, LZMA sections, NVRAM VSS and AMI NVAR variables), Apple Image4 (IMG4/IM4P/IM4M), Qualcomm signed ELF (MBN hash table and certificates) and UBI/UBIFS. Returns one tree with offsets, check results and problems.',
+    inputSchema: { ...P, maxDepth: { type: 'number', description: 'Deepest tree level to return, default 6', optional: true }, flat: { type: 'boolean', description: 'Return a flat, paged list of nodes instead of a nested tree', optional: true }, ...LIMIT },
+    async run(i) {
+      const b = await inputBytes(i);
+      const t = await firmwarePack(b, { maxNodes: 50000 });
+      if (!t) return { found: false, hint: 'Not a firmware pack format. Try x_firmware_scan to find embedded images at any offset.' };
+      const { root, ...rest } = t;
+      if (i.flat) return { ...rest, nodes: page(flattenTree(root), num(i.offset, 0), num(i.limit, 200)) };
+      const maxDepth = Math.max(0, Math.min(32, num(i.maxDepth, 6)));
+      const cut = (n: FwNode, d: number): FwNode => (n.children && d >= maxDepth ? { ...n, children: undefined, props: { ...n.props, hiddenChildren: n.children.length } } : { ...n, children: n.children?.slice(0, 2000).map((c) => cut(c, d + 1)) });
+      return jsonSafe({ ...rest, root: cut(root, 0) });
+    },
+  },
+  {
+    name: 'x_firmware_pack',
+    description: 'Structured detail for one firmware pack format: android-boot, vendor-boot, dtbo, vbmeta, avb-footer, ota (partitions and paged install operations, optional data hash verification), uefi (paged NVRAM variables plus volume and file counts), img4, mbn (segments, digests, certificates), ubi (volumes, LEB maps, UBIFS headers and paged file listings), ubifs (bare UBIFS image: superblock, master node, paged file listing), lzma, efi or tiano (unpack an lzma-alone, EFI 1.1 or Tiano compressed stream at an offset and report its size and hash). kind defaults to the detected format.',
+    inputSchema: { ...P, kind: { type: 'string', description: 'android-boot | vendor-boot | dtbo | vbmeta | avb-footer | ota | uefi | img4 | mbn | ubi | ubifs | lzma | efi | tiano', optional: true }, at: { type: 'number', description: 'Offset for lzma, efi and tiano, default 0', optional: true }, partition: { type: 'string', description: 'ota: list install operations for this partition', optional: true }, verify: { type: 'boolean', description: 'ota: hash every operation data blob (default true)', optional: true }, ...LIMIT },
+    async run(i) {
+      const b = await inputBytes(i);
+      const det = detectFirmwarePack(b);
+      const map: Record<string, string> = { 'android-boot': 'android-boot', 'android-vendor-boot': 'vendor-boot', 'android-dtbo': 'dtbo', 'android-vbmeta': 'vbmeta', 'avb-footer': 'avb-footer', 'ota-payload': 'ota', uefi: 'uefi', img4: 'img4', 'qcom-mbn': 'mbn', ubi: 'ubi', ubifs: 'ubifs' };
+      const k = typeof i.kind === 'string' && i.kind ? i.kind : det ? map[det] : undefined;
+      const off = num(i.offset, 0), lim = num(i.limit, 200);
+      switch (k) {
+        case 'android-boot': return jsonSafe({ ...parseAndroidBoot(b), avb: parseAvbFooter(b) });
+        case 'vendor-boot': return jsonSafe({ ...parseVendorBoot(b), avb: parseAvbFooter(b) });
+        case 'dtbo': return jsonSafe(parseDtTable(b, num(i.at, 0)));
+        case 'vbmeta': return jsonSafe(parseVbmeta(b, num(i.at, 0)));
+        case 'avb-footer': { const a = parseAvbFooter(b); return a ? jsonSafe(a) : { found: false }; }
+        case 'ota': {
+          const part = typeof i.partition === 'string' ? i.partition : undefined;
+          const p = parsePayload(b, { verify: i.verify !== false, ops: part ? [part] : false, maxOps: 100000 });
+          const parts = p.partitions.map((x) => (x.ops ? { ...x, ops: page(x.ops, off, lim) } : x));
+          return jsonSafe({ ...p, partitions: parts, verification: p.verification ? { ...p.verification, bad: p.verification.bad.slice(0, 50) } : undefined });
+        }
+        case 'uefi': { const t = uefiTree(b, { maxNodes: 50000 }); return jsonSafe({ format: t.format, summary: t.summary, volumes: t.volumes, files: t.files, problems: t.problems, truncated: t.truncated, variables: page(t.variables, off, lim) }); }
+        case 'img4': return jsonSafe(parseImg4(b));
+        case 'mbn': { const m = parseMbn(b); return m ? jsonSafe({ ...m, segments: page(m.segments, off, lim) }) : { found: false, hint: 'ELF without a Qualcomm hash segment' }; }
+        case 'ubi': {
+          const u = parseUbi(b);
+          return jsonSafe({ ...u, volumes: u.volumes.map((v) => ({ ...v, lebs: page(v.lebs, off, lim), ubifs: v.ubifs?.files ? { ...v.ubifs, files: { ...v.ubifs.files, entries: page(v.ubifs.files.entries, off, lim) } } : v.ubifs })) });
+        }
+        case 'ubifs': {
+          const u = parseUbifs(b);
+          return jsonSafe(u.files ? { ...u, files: { ...u.files, entries: page(u.files.entries, off, lim) } } : u);
+        }
+        case 'efi': case 'tiano': { const out = efiDecompress(b, k, { offset: num(i.at, 0), maxOut: 256 << 20 }); return { at: num(i.at, 0), variant: k, unpackedSize: out.length, sha256: sha256(out), head: toHexHead(out) }; }
+        case 'lzma': { const out = lzmaDecompress(b, { offset: num(i.at, 0), maxOut: 256 << 20 }); return { at: num(i.at, 0), unpackedSize: out.length, sha256: sha256(out), head: toHexHead(out) }; }
+        default: throw new ParseError(k ? `unknown kind ${k}` : 'not a firmware pack format; pass kind or use x_firmware_scan');
+      }
+    },
+  },
   ...GAP_TOOLS,
 ];
+
+function toHexHead(b: Uint8Array): string { let s = ''; for (const c of b.subarray(0, 64)) s += c.toString(16).padStart(2, '0'); return s; }
 
 export { EVAL_TASKS };

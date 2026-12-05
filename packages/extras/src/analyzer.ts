@@ -15,6 +15,30 @@ import { inspectModel } from './model/model.js';
 import { parseLnk } from './windows/lnk.js';
 import { parseIps } from './apple/ips.js';
 import { jsonSafe } from './tools.js';
+import { firmwarePack } from './firmware/tree.js';
+import type { FwNode } from './firmware/fwtypes.js';
+
+/** Keep at most `max` nodes of a tree (breadth first), so reports stay small. */
+function pruneTree(root: FwNode, max: number): { root: FwNode; kept: number } {
+  let kept = 0;
+  const copy = (n: FwNode): FwNode => ({ ...n, children: undefined });
+  const out = copy(root);
+  const q: [FwNode, FwNode][] = [[root, out]];
+  kept = 1;
+  while (q.length) {
+    const [src, dst] = q.shift()!;
+    if (!src.children?.length) continue;
+    dst.children = [];
+    for (const c of src.children) {
+      if (kept >= max) { dst.props = { ...dst.props, hiddenChildren: src.children.length - dst.children.length }; break; }
+      const cc = copy(c);
+      dst.children.push(cc);
+      kept++;
+      q.push([c, cc]);
+    }
+  }
+  return { root: out, kept };
+}
 
 function meta(ctx: AnalyzerContext): Record<string, unknown> {
   const m = (ctx.report.meta.extras ??= {}) as Record<string, unknown>;
@@ -112,4 +136,25 @@ export const extrasArtifactAnalyzer: Analyzer = {
   },
 };
 
-export const ANALYZERS: Analyzer[] = [extrasNativeAnalyzer, extrasArtifactAnalyzer];
+/** Firmware pack: Android boot/vendor_boot/DTBO/vbmeta/OTA, UEFI and NVRAM, Image4, Qualcomm MBN, UBI/UBIFS. */
+export const extrasFirmwareAnalyzer: Analyzer = {
+  id: 'extras-firmware',
+  title: 'Extras: firmware pack (Android, UEFI, Image4, Qualcomm, UBI)',
+  description: 'Unpacks Android boot images, vendor_boot, DTBO, vbmeta and OTA payloads, UEFI volumes with NVRAM, Apple Image4, Qualcomm signed ELF and UBI/UBIFS in pure TypeScript, checking every digest, CRC and signature it can.',
+  applies: (ctx) => ctx.depth === 0 || ['unknown', 'elf', 'zip'].includes(ctx.format),
+  async run(ctx) {
+    if (ctx.bytes.length > 512 << 20) return;
+    const t = await (async () => { try { return await firmwarePack(ctx.bytes, { maxNodes: 20000, decompressBudget: 64 << 20 }); } catch (e) { return { error: (e as Error).message }; } })();
+    if (!t) return;
+    const m = meta(ctx);
+    if ('error' in t) { m.firmwarePack = { error: t.error }; return; }
+    const pruned = pruneTree(t.root, 3000);
+    m.firmwarePack = jsonSafe({ format: t.format, summary: t.summary, nodes: t.nodes, shown: pruned.kept, truncated: t.truncated, problems: t.problems, root: pruned.root });
+    add(ctx, { id: `extras.firmware.${t.format}`, title: `Firmware: ${t.summary.slice(0, 120)}`, severity: 'info', detail: `${t.nodes} structures parsed. See the Firmware tab or run revlens x-firmware-tree.`, evidence: [{ offset: 0, length: Math.min(ctx.bytes.length, 64) }], tags: ['firmware'] });
+    for (const p of t.problems.slice(0, 50)) {
+      add(ctx, { id: `extras.firmware.problem`, title: p.message.slice(0, 160), severity: p.severity, detail: p.message, evidence: p.offset !== undefined ? [{ offset: p.offset }] : [], tags: ['firmware'] });
+    }
+  },
+};
+
+export const ANALYZERS: Analyzer[] = [extrasNativeAnalyzer, extrasArtifactAnalyzer, extrasFirmwareAnalyzer];

@@ -61,6 +61,8 @@ Every tool takes `path` (or base64 `bytes`), returns JSON with file offsets and 
 | x_macho_inspect | Load commands, dylibs, code signature |
 | x_firmware_scan | Embedded image scan |
 | x_firmware_parse | One firmware structure by kind and offset |
+| x_firmware_tree | Firmware pack tree: Android boot, vendor_boot, DTBO, AVB, OTA payloads, UEFI and NVRAM, Image4, Qualcomm MBN, UBI, with checks |
+| x_firmware_pack | Detail for one firmware pack format (OTA operations, NVRAM variables, MBN digests, UBI LEBs, LZMA streams) |
 | x_v8_inspect | V8 code cache, snapshot, Hermes header |
 | x_gpu_inspect | CUDA, PTX, AMDGPU, SPIR-V |
 | x_model_inspect | GGUF, safetensors, npy |

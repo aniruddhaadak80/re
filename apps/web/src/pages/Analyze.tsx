@@ -19,6 +19,7 @@ import { Strings } from './analyze/Strings';
 import { Components } from './analyze/Components';
 import { Capabilities } from './analyze/Capabilities';
 import { Archive } from './analyze/Archive';
+import { Firmware, firmwarePackOf } from './analyze/Firmware';
 import { Surface } from './analyze/Surface';
 import { Rules } from './analyze/Rules';
 import { Hex } from './analyze/Hex';
@@ -27,7 +28,7 @@ import type { TabProps } from './analyze/shared';
 
 const TABS = [
   ['overview', 'Overview'], ['findings', 'Findings'], ['entropy', 'Entropy'], ['sections', 'Sections'], ['imports', 'Imports and exports'],
-  ['strings', 'Strings'], ['components', 'Components'], ['capabilities', 'Capabilities'], ['archive', 'Archive'], ['surface', 'Surface'],
+  ['strings', 'Strings'], ['components', 'Components'], ['capabilities', 'Capabilities'], ['archive', 'Archive'], ['firmware', 'Firmware'], ['surface', 'Surface'],
   ['rules', 'Rules'], ['hex', 'Hex'], ['export', 'Export'],
 ] as const;
 type TabId = (typeof TABS)[number][0];
@@ -43,6 +44,7 @@ function count(f: OpenFile, t: TabId): number | undefined {
     case 'components': return r.components.length + (r.children ?? []).reduce((n, c) => n + c.components.length, 0);
     case 'capabilities': return r.capabilities.length;
     case 'archive': return (r.meta.memberCount as number | undefined) ?? 0;
+    case 'firmware': return firmwarePackOf(r.meta as Record<string, unknown>)?.nodes ?? 0;
     default: return undefined;
   }
 }
@@ -189,6 +191,7 @@ function TabBody({ tab, target, ...p }: TabProps & { tab: TabId; target: { offse
     case 'components': return <Components {...p} />;
     case 'capabilities': return <Capabilities {...p} />;
     case 'archive': return <Archive {...p} />;
+    case 'firmware': return <Firmware {...p} />;
     case 'surface': return <Surface {...p} />;
     case 'rules': return <Rules {...p} />;
     case 'hex': return <Hex {...p} target={target} />;
