@@ -1,5 +1,5 @@
 // classify_temp @ 0x1870: 12 instructions, 1 blocks; structured decompile (x86_64, sysv)
-int32_t classify_temp(int64_t a1, int64_t a2, int64_t a3, int64_t a4)
+int32_t classify_temp(void)
 {
   bool v1;
 

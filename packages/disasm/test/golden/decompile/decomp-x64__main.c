@@ -1,17 +1,11 @@
 // main @ 0x1b40: 81 instructions, 6 blocks; structured decompile (x86_64, sysv)
 int main(int32_t a1, uint8_t *a2)
 {
-  int64_t __undef_rcx; // register clobbered by a call
-  int64_t __undef_r8; // register clobbered by a call
-  int64_t __undef_r9; // register clobbered by a call
-  int64_t __undef_rdx; // register clobbered by a call
   int32_t v1;
   int32_t v2;
   int32_t v3;
   char *v4;
   char *v5;
-  int64_t __undef_rdi; // register clobbered by a call
-  int64_t __undef_rsi; // register clobbered by a call
   void *v6;
   int64_t local_68; // [sp-0x68] at entry
   int32_t local_58; // [sp-0x58] at entry
@@ -29,8 +23,8 @@ int main(int32_t a1, uint8_t *a2)
   local_58 = 5;
   local_54 = a1;
   local_34 = point_score(&local_48);
-  v1 = count_pairs(&local_68, 6, 7, __undef_rcx, __undef_r8, __undef_r9);
-  v2 = count_char(*(int64_t *)a2, 0x2f, __undef_rdx);
+  v1 = count_pairs(&local_68, 6, 7);
+  v2 = count_char(*(int64_t *)a2, 0x2f);
   v3 = drain(a1 * 0x32);
   if (a1 < 2) {
     v4 = "revlens";
@@ -46,6 +40,6 @@ int main(int32_t a1, uint8_t *a2)
   __asm__("xorps xmm0, xmm0");
   __asm__("cvtsi2sd xmm0, ebx");
   __asm__("mulsd xmm0, [0x540]");
-  printf("%u %d\n", mix(a1, 0x4d), v1 + local_34 + v3 + v2 + in_box(a1 * 8 - a1, a1 - 1) + classify_temp(__undef_rdi, __undef_rsi, __undef_rdx, __undef_rcx));
+  printf("%u %d\n", mix(a1, 0x4d), v1 + local_34 + v3 + v2 + in_box(a1 * 8 - a1, a1 - 1) + classify_temp());
   return 0;
 }

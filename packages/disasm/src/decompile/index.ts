@@ -135,7 +135,8 @@ export function decompileFunction(p: Program, af: AnalyzedFunction, opts: Decomp
       const vars = new Set<string>();
       walkE(e, (x) => { if (x.k === 'var') vars.add(x.name); });
       if (sb.stmts.some((x) => x.k === 'set' && vars.has(x.loc))) continue;
-      n.cases = (n.cases ?? []).map((c) => ({ vals: c.vals.map((v) => (typeof v === 'number' ? v + bias : v)), to: c.to }));
+      // table holes that go where the range check goes are the switch's default, as in the source
+      n.cases = (n.cases ?? []).map((c) => ({ vals: c.to === D && !c.vals.includes('default') ? ['default' as const] : c.vals.map((v) => (typeof v === 'number' ? v + bias : v)), to: c.to }));
       switchExpr.set(n.id, { e, bias: 0 });
       continue;
     }

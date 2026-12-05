@@ -397,8 +397,9 @@ class Tracker {
     const writesFirst = arch === 'x86_64' || arch === 'x86'
       ? /^(mov|movabs|movzx|movsx|movsxd|movq|movd|movss|movsd|movaps|movups|movdqa|movdqu|lea|pop|set\w+)$/.test(m)
       : !/^(cmp|cmn|tst|push|str\w*|stp|stur\w*|stl\w*|cbn?z|tbn?z|blr?|br|ret|movk|movt|bfi|bfxil)$/.test(m);
-    this.noteReads(ins, st, ops, res, writesFirst && !(m === 'xor' && ops[0] === ops[1]));
-    if (m === 'xor' && ops[0] === ops[1] && res) res.argReads.delete(at);
+    // zeroing idioms (xor eax, eax / sub eax, eax) read nothing, in the fixpoint as well as in the final pass
+    const zeroIdiom = (m === 'xor' || m === 'sub') && ops.length === 2 && ops[0] === ops[1];
+    if (!zeroIdiom) this.noteReads(ins, st, ops, res, writesFirst);
 
     if (ins.flow === 'jump' && res) {
       // direct tail call: record the arguments as for a call

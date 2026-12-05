@@ -13,7 +13,7 @@ int32_t biased_switch(int32_t a1)
     return v2;
   }
   v2 = 0x6b;
-  switch (v1 + 0x64) {
+  switch (a1) {
   case 100:
     v3 = 0x100;
     hit(v3);
@@ -24,10 +24,6 @@ int32_t biased_switch(int32_t a1)
     return 1;
   case 102:
     return printf("b102 %d\n", 0x66) + 1;
-  case 103: case 107:
-    hit(-1);
-    v2 = 0;
-    return v2;
   case 104:
     hit(0x104);
     v3 = 0x68;
@@ -52,5 +48,9 @@ int32_t biased_switch(int32_t a1)
     hit(0x111);
     hit(0xb);
     return 0xc;
+  default:
+    hit(-1);
+    v2 = 0;
+    return v2;
   }
 }

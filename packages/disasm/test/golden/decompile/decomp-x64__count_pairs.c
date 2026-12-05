@@ -1,5 +1,5 @@
 // count_pairs @ 0x18e0: 36 instructions, 11 blocks; structured decompile (x86_64, sysv)
-int32_t count_pairs(int32_t *a1, int32_t a2, int32_t a3, int64_t a4, int64_t a5, int64_t a6)
+int32_t count_pairs(int32_t *a1, int32_t a2, int32_t a3)
 {
   int64_t v1;
   int64_t v2;
