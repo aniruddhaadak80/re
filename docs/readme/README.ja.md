@@ -16,7 +16,7 @@ RevLens は、自分で確かめられる根拠を添えて答えます。バイ
 
 - **ブラウザ**では Web Worker の中で動きます。ファイルがあなたのマシンの外に出ることはありません。
 - **ターミナル**では `npx revlens` として動き、JSON、Markdown、HTML、SARIF、CycloneDX で出力できます。
-- **エージェント**では MCP サーバーとして動きます（MCP ツール 205 個、CLI コマンド 119 個）。Claude Code と Codex 向けのスキルとプラグインも用意しています。
+- **エージェント**では MCP サーバーとして動きます（MCP ツール 206 個、CLI コマンド 120 個）。Claude Code と Codex 向けのスキルとプラグインも用意しています。
 
 Ghidra、radare2、jadx、ILSpy、Frida、gdb が入っていれば、RevLens はそれらも呼び出します。足りないものとそのインストール方法は `revlens doctor` が教えてくれます。
 

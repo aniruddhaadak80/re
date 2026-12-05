@@ -1,6 +1,6 @@
 # RevLens tool map
 
-Generated from the server by scripts/gen-tool-docs.mjs. 205 tools.
+Generated from the server by scripts/gen-tool-docs.mjs. 206 tools.
 
 ## Core triage and evidence
 
@@ -23,7 +23,8 @@ Generated from the server by scripts/gen-tool-docs.mjs. 205 tools.
 - `disasm_info` (reads only): Overview of a native binary for disassembly: format, architecture, entry point, sections, symbol/import/function counts and decoder in use.
 - `disasm_list_functions` (reads only): List functions found from symbols, exports, Go pclntab, .pdata/.eh_frame/LC_FUNCTION_STARTS, import stubs, call targets and prologue scan. Filter by name, sort by addr/name/size, paged.
 - `disasm_function` (reads only): Disassemble one function with its control flow graph: basic blocks, edges (true/false/jump/fallthrough), exits, calls with resolved import names, string and data references, plus a summary.
-- `disasm_pseudocode` (reads only): Readable C like pseudo code for one function (if/else and loop recovery, goto fallback) with call arguments and string literals inlined, plus a summary (calls, strings, constants, size, cyclomatic complexity).
+- `disasm_decompile` (reads only): Structured C decompilation of one function, in TypeScript with no Ghidra: x86-64 (SysV, Win64) and AArch64 lifted to an IR, SSA-lite expression folding, if/else, while, do/while, switch (from recovered jump tables), && a
+- `disasm_pseudocode` (reads only): Light, fast pseudo code (registers as variables; prefer disasm_decompile for structured C). Readable C like pseudo code for one function (if/else and loop recovery, goto fallback) with call arguments and string literals 
 - `disasm_xrefs` (reads only): Cross references. direction "to": every call, jump, string or data reference to an address, function, symbol or import. direction "from": everything a function calls or references.
 - `disasm_callgraph` (reads only): Call graph around a function (callees, callers or both, to a depth), or without a function the program wide list of functions ranked by number of callers.
 - `disasm_search` (reads only): Search code: bytes_pattern hex with ?? wildcards (e.g. "48 8d 3d ?? ?? ?? ??"), insn glob over instruction text or its resolved reference (e.g. "call *strcmp*", "xor e*, e*"), or text for literal bytes anywhere.
