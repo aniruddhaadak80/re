@@ -98,6 +98,10 @@ test.describe('try a sample', () => {
     await page.getByTestId('sample-hello-x64-elf').click();
     await expect(page.getByTestId('function-name')).toHaveText('main', { timeout: 60_000 });
     await expect(page.getByTestId('pseudocode')).toContainText('hello from revlens');
+    await expect(page.getByTestId('decompile-engine')).toContainText('structured C');
+    await expect(page.getByTestId('pseudocode')).toContainText('int main(');
+    await page.getByTestId('toggle-addresses').click();
+    await expect(page.getByTestId('pseudocode')).toContainText('0x');
     expect(await page.getByTestId('function-row').count()).toBeGreaterThan(5);
     await page.getByTestId('view-graph').click();
     await expect(page.getByTestId('cfg-block').first()).toBeVisible();
@@ -111,6 +115,8 @@ test.describe('try a sample', () => {
     await page.getByTestId('sample-hello-arm64-elf').click();
     await expect(page.getByTestId('function-name')).toHaveText('main', { timeout: 60_000 });
     await expect(page.getByTestId('disasm-info')).toContainText('arm64');
+    await expect(page.getByTestId('decompile-engine')).toContainText('structured C');
+    await expect(page.getByTestId('pseudocode')).toContainText('printf(');
   });
 
   test('disassembler: matches functions with a stripped build', async ({ page }) => {
