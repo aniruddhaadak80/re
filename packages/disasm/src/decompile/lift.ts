@@ -495,7 +495,7 @@ class A64 extends Base {
 
   private w(r: string | undefined): number { return r && /^w(\d+|zr|sp)$/.test(r.trim()) ? 4 : 8; }
 
-  private val(ins: Insn, op: string | undefined, w: number): Expr {
+  private val(_ins: Insn, op: string | undefined, w: number): Expr {
     if (op === undefined) return { k: 'raw', text: '?', w };
     const imm = parseImm(op);
     if (imm !== undefined) return C(imm, w);
