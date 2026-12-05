@@ -28,7 +28,8 @@ Decoders: iced-x86 (MIT) for x86 in Node and Capstone 5 compiled to WebAssembly 
 - **Cross references**: who calls a function, who reads a string, which instructions use an import.
 - **Call graph and call paths** from the entry point to any function.
 - **Search** by byte pattern with wildcards (`48 8b ?? ??`), by instruction (`call *strcmp*`) or by text.
-- **Pseudo code**: C like code with `if`, `else` and loops recovered, strings and call arguments inlined. It is for reading, not for compiling.
+- **Decompiled C** for x86-64 and AArch64: structured C with loops, `switch`, `&&`/`||`, calling convention arguments and returns, and basic types, every line tied to an address. See [the decompiler](decompiler.md).
+- **Pseudo code** (light lift, every architecture): C like code with `if`, `else` and loops recovered, strings and call arguments inlined. It is for reading, not for compiling.
 - **Findings** with call site evidence for process execution, process injection, dynamic loading and memory protection changes.
 
 Program wide work (xrefs, call graph) runs within a time budget (`budgetMs`, default 8000). When the budget runs out you get what is ready and `complete: false`. The next call continues where it stopped.
@@ -38,7 +39,8 @@ Program wide work (xrefs, call graph) runs within a time budget (`budgetMs`, def
 ```
 revlens disasm-info app.elf
 revlens disasm-functions app.elf --filter check --sort size
-revlens decompile app.elf main
+revlens decompile app.elf main            # structured C (x86-64, AArch64)
+revlens pseudocode app.elf main           # light lift, any architecture
 revlens disasm app.elf check_password
 revlens xrefs app.elf 0x1a2f0
 revlens refs app.exe --import CreateProcessW
@@ -50,13 +52,13 @@ Every command takes `--json`.
 
 ## MCP tools
 
-`disasm_info`, `disasm_list_functions`, `disasm_function`, `disasm_pseudocode`, `disasm_xrefs`, `disasm_callgraph`, `disasm_search`, `disasm_find_references`, `disasm_call_paths`, `disasm_at`, `disasm_trace_values`, `disasm_indirect_targets`, `disasm_match_functions`, `disasm_compare_functions`. The last four are explained in [function matching and value flow](function-matching-and-value-flow.md). See the [MCP tools reference](mcp-tools.md) for parameters.
+`disasm_info`, `disasm_list_functions`, `disasm_function`, `disasm_decompile`, `disasm_pseudocode`, `disasm_xrefs`, `disasm_callgraph`, `disasm_search`, `disasm_find_references`, `disasm_call_paths`, `disasm_at`, `disasm_trace_values`, `disasm_indirect_targets`, `disasm_match_functions`, `disasm_compare_functions`. The last four are explained in [function matching and value flow](function-matching-and-value-flow.md). See the [MCP tools reference](mcp-tools.md) for parameters.
 
-A good agent sequence is `disasm_list_functions`, then `disasm_pseudocode` on `main`, then `disasm_find_references` from an interesting string, then `verify_claim` on what you plan to say.
+A good agent sequence is `disasm_list_functions`, then `disasm_decompile` on `main`, then `disasm_find_references` from an interesting string, then `verify_claim` on what you plan to say.
 
 ## When you need more
 
-The built in pseudo code shows `switch` with case labels, loops, stack variables and parameters, but it does not recover types. When you need real decompiled C, install Ghidra or radare2 and use the [bridges](bridges.md): `bridge_ghidra_decompile` and `bridge_r2_decompile` work on the same addresses.
+The built in decompiler covers x86-64 and AArch64 integer code with basic types, but not structs or floating point ([limits](decompiler.md#limits-honest)). When you need more, install Ghidra or radare2 and use the [bridges](bridges.md): `bridge_ghidra_decompile` and `bridge_r2_decompile` work on the same addresses.
 
 ## Limits
 

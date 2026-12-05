@@ -5,6 +5,8 @@ export { Memory } from './loader/memory.js';
 export { loadDecoders, type DecoderOptions, type DecoderSet } from './backends/index.js';
 export { Program, normName, type OpenOptions } from './analysis/program.js';
 export { liftFunction, type LiftResult } from './analysis/lift.js';
+export { decompileFunction, canDecompile, DECOMPILER_LIMITS, type DecompileResult, type DecompileOptions } from './decompile/index.js';
+export { disasmDecompile, type DecompileInput, type DecompileOutput } from './decompileapi.js';
 export { stringAt } from './analysis/strings.js';
 export {
   openProgram, clearSessions, setFileReader, resolveFunction, summarizeFunction,

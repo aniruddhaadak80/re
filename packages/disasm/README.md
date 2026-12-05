@@ -25,6 +25,7 @@ browsers and Web Workers with no native install.
   UTF-16).
 - Program wide, within a time budget and incrementally across calls: xref index, call graph,
   call paths, instruction search.
+- Decompiler (x86-64, AArch64): structured C from an expression IR with SSA-lite folding, loops, `switch`, `&&`/`||`, calling convention arguments and returns, and basic types, every line tied to an address (`disasmDecompile`, `decompileFunction`; see `docs/decompiler.md`).
 - Lifter: per function C like pseudo code. Recovers `if`, `if/else`, `do/while` and
   `while (true)` from the CFG, falls back to labels and `goto`, inlines string literals, symbol
   names and call arguments (SysV, Win64, AAPCS, cdecl stack arguments). Registers stand in for
@@ -129,7 +130,7 @@ revlens disasm compare-functions ./v1.elf parse_header ./v2.elf
 
 ## CLI commands
 
-`disasm-info`, `disasm-functions`, `disasm`, `disasm-at`, `decompile`, `xrefs`, `callgraph`,
+`disasm-info`, `disasm-functions`, `disasm`, `disasm-at`, `decompile`, `pseudocode`, `xrefs`, `callgraph`,
 `disasm-search`, `refs`, `call-paths`, `trace-values`, `indirect`, `match-functions`,
 `compare-functions`. Each prints text by default and JSON with `--json`, for example
 `revlens disasm decompile ./a.out main` or `revlens disasm refs app.exe --import CreateProcessW`.

@@ -5,6 +5,7 @@ import {
 } from './api.js';
 import { disasmTraceValues, disasmIndirectTargets } from './flowapi.js';
 import { disasmMatchFunctions, disasmCompareFunctions } from './matchapi.js';
+import { disasmDecompile } from './decompileapi.js';
 
 export interface CliCommand { name: string; usage: string; summary: string; run(argv: string[]): Promise<number> }
 
@@ -18,7 +19,7 @@ function parse(argv: string[]): Parsed {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       if (eq > 0) flags[a.slice(2, eq)] = a.slice(eq + 1);
-      else if (['json', 'imports', 'thumb', 'exact', 'unresolved', 'no-names'].includes(a.slice(2))) flags[a.slice(2)] = true;
+      else if (['json', 'imports', 'thumb', 'exact', 'unresolved', 'no-names', 'light', 'evidence'].includes(a.slice(2))) flags[a.slice(2)] = true;
       else flags[a.slice(2)] = argv[++i] ?? '';
     } else pos.push(a);
   }
@@ -79,7 +80,21 @@ export const CLI_COMMANDS: CliCommand[] = [
     const r = await disasmAt({ ...common(p), address: p.pos[1]!, count: num(p.flags.count), thumb: p.flags.thumb ? true : undefined });
     return { json: r, text: () => r.instructions.map((i) => `${String(i.addr).padStart(12)}  ${String(i.bytes).padEnd(20)} ${i.text}${i.ref ? '   ; ' + i.ref : ''}`).join('\n') };
   }),
-  wrap('decompile', 'decompile <file> <function|address> [--max-lines n] [--json]', 'Light pseudo code and summary for a function', 2, async (p) => {
+  wrap('decompile', 'decompile <file> <function|address> [--max-lines n] [--light] [--evidence] [--json]', 'Structured C for a function (x86-64, AArch64; light lift elsewhere)', 2, async (p) => {
+    const r = await disasmDecompile({ ...common(p), function: p.pos[1]!, maxLines: num(p.flags['max-lines']), engine: p.flags.light ? 'light' : 'auto', evidence: !!p.flags.evidence });
+    return {
+      json: r,
+      text: () => {
+        const lines = r.code.split('\n');
+        if (r.evidence) {
+          const at = new Map(r.evidence.map((e) => [e.line, e.addr] as const));
+          return lines.map((l, i) => `${(at.get(i + 1) ?? '').padStart(12)}  ${l}`).join('\n');
+        }
+        return [...lines, ...r.notes.map((n) => `// note: ${n}`)].join('\n');
+      },
+    };
+  }),
+  wrap('pseudocode', 'pseudocode <file> <function|address> [--max-lines n] [--json]', 'Light pseudo code and summary for a function', 2, async (p) => {
     const r = await disasmPseudocode({ ...common(p), function: p.pos[1]!, maxLines: num(p.flags['max-lines']) });
     return { json: r, text: () => r.pseudocode };
   }),
